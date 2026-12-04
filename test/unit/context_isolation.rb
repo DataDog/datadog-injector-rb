@@ -72,6 +72,59 @@ module ContextIsolationTest
       TestModules.assert_equal([], boxed.causes)
     end
 
+    [nil, :symbol_message, 42].each do |message|
+      boxed = error do
+        type = Class.new(StandardError)
+        type.send(:define_method, :message) { message }
+        raise type, 'original'
+      end
+      TestModules.assert_equal(message.to_s, boxed.original_message)
+    end
+
+    boxed = error do
+      exception = StandardError.new('non-exception cause')
+      def exception.cause; 'not an exception'; end
+      raise exception
+    end
+    TestModules.assert_equal('StandardError', boxed.original_class)
+    TestModules.assert_equal([], boxed.causes)
+    TestModules.assert_equal(true, boxed.causes_truncated)
+
+    [:message, :backtrace, :cause, :respond_to?, :class, :name, :ancestors].each do |method|
+      block = proc do
+        Object.const_set(:ChildDiagnosticErrors, Module.new)
+        ChildDiagnosticErrors.const_set(:Failure, Class.new(StandardError))
+        ChildDiagnosticErrors.const_set(:CaptureFailure, Class.new(Exception))
+        type = ChildDiagnosticErrors::Failure
+        target = if [:name, :ancestors].include?(method)
+                   class << type; self; end
+                 else
+                   type
+                 end
+        target.send(:define_method, method) do |*args|
+          raise ChildDiagnosticErrors::CaptureFailure, 'diagnostic access failed'
+        end
+        if method == :backtrace
+          # Ruby 1.8 itself cannot raise an exception with a broken backtrace reader.
+          Context::IsolatedError.capture(type.new('original failure'))
+        else
+          raise type, 'original failure'
+        end
+      end
+      boxed = if method == :backtrace
+                Context::IsolatedError.new(Context.isolate(&block))
+              else
+                error(&block)
+              end
+      TestModules.assert_equal(false, Object.const_defined?(:ChildDiagnosticErrors))
+      TestModules.assert_equal('unknown', boxed.original_class)
+      TestModules.assert_equal([], boxed.original_ancestors)
+      TestModules.assert_equal('Exception diagnostics could not be captured', boxed.original_message)
+      TestModules.assert_equal([], boxed.causes)
+      TestModules.assert_equal(true, boxed.causes_truncated)
+      TestModules.assert_equal(nil, boxed.cause) if boxed.respond_to?(:cause)
+    end
+
     boxed = error do
       exception = StandardError.new('cycle')
       def exception.cause; self; end

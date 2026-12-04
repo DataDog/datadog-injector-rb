@@ -14,19 +14,30 @@ class IsolatedError < StandardError
     exceptions = []
     seen = []
 
-    while exception && exceptions.length < MAX_CHAIN_LENGTH && !seen.any? { |previous| previous.equal?(exception) }
+    while exception.is_a?(Exception) && exceptions.length < MAX_CHAIN_LENGTH && !seen.any? { |previous| previous.equal?(exception) }
       seen << exception
       # Copy strings too: subclasses and instance variables can reference child-only objects.
       exceptions << {
         :class_name => String.new(exception.class.name || exception.class.to_s),
         :ancestors => exception.class.ancestors.map { |type| String.new(type.name || type.to_s) },
-        :message => String.new(exception.message),
-        :backtrace => exception.backtrace && exception.backtrace.map { |line| String.new(line) },
+        :message => String.new(exception.message.to_s),
+        :backtrace => (backtrace = exception.backtrace) && backtrace.map { |line| String.new(line.to_s) },
       }
       exception = exception.respond_to?(:cause) ? exception.cause : nil
     end
 
     { :exceptions => exceptions, :truncated => !!exception }
+  rescue Exception
+    # Diagnostic methods are user code too. Never let their exceptions cross Marshal.
+    {
+      :exceptions => [{
+        :class_name => 'unknown',
+        :ancestors => [],
+        :message => 'Exception diagnostics could not be captured',
+        :backtrace => nil,
+      }],
+      :truncated => true,
+    }
   end
 
   def initialize(data)
@@ -47,18 +58,22 @@ class << self
     return block.call unless Process.respond_to?(:fork)
 
     outcome, value = PROCESS.child_eval do
-      begin
-        $stdout.reopen('/dev/null', 'w')
-        $stderr.reopen('/dev/null', 'w')
+      exception = nil
+      result = begin
+                 $stdout.reopen('/dev/null', 'w')
+                 $stderr.reopen('/dev/null', 'w')
 
-        [:ok, primitive(block.call)]
-      rescue Exception => e
-        [:error, IsolatedError.capture(e)]
-      end
+                 [:ok, primitive(block.call)]
+               rescue Exception => e
+                 exception = e
+                 nil
+               end
+
+      # Leave rescue before reading diagnostics to avoid attaching implicit causes.
+      exception ? [:error, IsolatedError.capture(exception)] : result
     end
 
-    # Anonymous module classes cannot be marshalled. Box only in the parent,
-    # outside rescue, so Ruby cannot attach the original exception as its cause.
+    # Anonymous module classes cannot be marshalled. Box only in the parent.
     raise IsolatedError.new(value) if outcome == :error
 
     value

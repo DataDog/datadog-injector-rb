@@ -147,6 +147,13 @@ Snapshots stop at a repeated exception or 16 exceptions in total;
 message retains the `OriginalClass: message` format. Runtimes without `fork`
 continue to execute the block directly.
 
+Diagnostic access can itself raise. Capture therefore runs after leaving the
+child's rescue and falls back to a fixed primitive snapshot if any diagnostic
+method fails: class `unknown`, no ancestors or backtrace, the message
+`Exception diagnostics could not be captured`, and a truncated cause chain.
+Non-exception causes are omitted, with truncation recorded. Nil and other
+string-convertible diagnostic messages are converted to plain strings.
+
 ## License
 
 Copyright (c) Datadog, Inc. See `LICENSE` file.

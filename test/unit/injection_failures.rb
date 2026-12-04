@@ -14,22 +14,33 @@ require File.expand_path('../support/modules', File.dirname(__FILE__))
 # Control Bundler failures while exercising the actual injector and isolation boundary.
 module Bundler
   VERSION = '2.6.0'
+  Path = Struct.new(:explicit_path, :system_path)
   class GemNotFound < StandardError; end
   class SolveFailure < StandardError; end
   class << self
     attr_accessor :failure
     def settings; self; end
+    def path; Path.new(nil, true); end
     def temporary(options); yield; end
     def read_file(path); File.read(path); end
   end
 
   class LockfileParser
     def initialize(contents); end
-    def specs; []; end
+    def specs
+      [Gem::Specification.new do |spec|
+        spec.name = 'datadog'
+        spec.version = '1.0.0'
+      end]
+    end
+  end
+
+  Dependency = Struct.new(:name, :requirement, :options) do
+    def force_ruby_platform; options['force_ruby_platform']; end
   end
 
   class Dsl
-    def eval_gemfile(path)
+    def eval_gemfile(path, contents = nil)
       raise Errno::EACCES if Bundler.failure == :eval
     end
 
@@ -57,6 +68,8 @@ module Bundler
   end
 
   class Injector
+    INJECTED_GEMS = 'injected gems'
+
     def initialize(deps)
       @deps = deps
       @options = {}
@@ -72,7 +85,13 @@ end
 module InjectionFailuresTest
   Injector = TestModules.import('injector')
   class << Injector::BUNDLER
-    def require!(feature = 'bundler'); end
+    def require!(feature = 'bundler')
+      Gem.loaded_specs['bundler'] = Gem::Specification.new do |spec|
+        spec.name = 'bundler'
+        spec.version = Bundler::VERSION
+      end
+      false
+    end
   end
 
   def self.run

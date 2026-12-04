@@ -18,6 +18,11 @@ module Patch
     @deps: Array[untyped]
     @definition: untyped
     @options: Hash[Symbol, untyped]
+    @original_gemfile_content: String
+    @captured_gemfile_content: String
+    @captured_lockfile_content: String
+    @cacheable: bool
+    @evaluation: String?
 
     def build_gem_lines: (bool conservative_versioning) -> String
     def inject: (Pathname gemfile_path, Pathname lockfile_path, ?untyped package_locked, ?String? package_lockfile) -> Array[untyped]

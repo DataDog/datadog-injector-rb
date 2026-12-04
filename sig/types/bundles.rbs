@@ -1,0 +1,96 @@
+type bundle_file = String | Pathname
+
+type bundle_payload = {
+  gemfile_path: String,
+  lockfile_path: String,
+  gemfile_content: String,
+  lockfile_content: String,
+  original_gemfile_content: String,
+  original_lockfile_content: String,
+  context: String,
+  evaluation: String
+}
+
+type ruby_package = {
+  basepath: String,
+  gem_home: String,
+  lockfile: String,
+  version: String?
+}
+
+type ruby_status = {
+  version: String,
+  api_version: String,
+  engine: String,
+  engine_version: String,
+  platform: String,
+  prerelease: bool
+}
+
+type bundler_status = {
+  rubygems: String,
+  gem_path: Array[String],
+  version: String,
+  simulate_version: untyped,
+  gemfile: bundle_file?,
+  gemdeps: String?,
+  lockfile: bundle_file?,
+  bundled: String?,
+  locked: bool?,
+  frozen: bool?,
+  deployment: bool?,
+  root: bundle_file?,
+  bundle_path: bundle_file?,
+  use_system_gems: bool,
+  home: bundle_file?,
+  install_path: bundle_file?,
+  app_config_path: bundle_file?,
+  configuration: Array[[String, untyped]]?,
+  settings: {
+    gem_home: String?,
+    gem_path: String?,
+    gemfile: String?,
+    deployment: bool?,
+    frozen: bool?,
+    path: String?,
+    app_config: String?,
+    force_ruby_platform: bool?
+  }
+}
+
+type context_status = {
+  boot: bundle_boot_context,
+  inject: {
+    preload: Hash[Symbol, untyped],
+    ruby: {
+      package: ruby_package,
+      force: Hash[String, bool],
+      resolution: :local | :remote,
+      selection_required: bool
+    }
+  },
+  ruby: ruby_status,
+  process: {
+    exe: String?,
+    name: String,
+    args: Array[String],
+    cmdline: Array[String]?,
+    wd: String
+  },
+  fs: { target: String, writable: bool },
+  runtime: {
+    fork: bool,
+    spawn: bool,
+    platform: String,
+    version: String,
+    name: String
+  },
+  bundler: bundler_status
+}
+
+type bundle_resolution_success = [String, String, String, String, String,
+                                  nil, nil, nil, nil, bool, String?]
+type bundle_resolution_failure = [nil, nil, nil, nil, nil,
+                                  String, String, String?, String, false, nil]
+type bundle_resolution = bundle_resolution_success | bundle_resolution_failure
+type injection_result = [bool, nil] | [nil, String, String]

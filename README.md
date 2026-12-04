@@ -78,13 +78,28 @@ does not turn the legacy no-op route into an error.
 
 The `selection_required` context field describes whether the existing main
 route will attempt preparation. It does not authorise replacement or prove
-reuse. The mutation boundary checks live state independently. Once the
-generated on-disk Gemfile is selected, stale Bundler path and definition caches
-are invalidated before setup proceeds.
+reuse. The mutation boundary checks live state independently. Cached payloads
+also require selection eligibility before environment restoration, cache
+inspection, or cleanup. Status probing that needs the original environment
+restores it only in an isolated process.
+
+After eligibility, the virtual hand-off refreshes the gem environment and
+invalidates stale Bundler path and definition caches before capturing settings
+or publishing virtual inputs. No internal public reset follows publication.
 
 These checks depend on Bundler's private state and are qualified by the real
 Bundler tests in `test/unit/bundle_selection.rb`, not by a complete history
 of calls made before the injector loaded.
+
+### Explicitly unbundled children
+
+Children launched with Bundler's unbundled environment do not inherit or
+restart SSI injection. This preserves their requested isolation from the
+parent's virtual bundle.
+
+Puma's `prune_bundler` worker launch passes through this environment, so SSI
+does not instrument those workers, even when Puma selects an application bundle
+again afterwards. Supporting that launch mode would require a separate policy.
 
 ## Project Structure
 

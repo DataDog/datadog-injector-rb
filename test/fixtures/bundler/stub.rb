@@ -4,9 +4,8 @@ require 'bundler' if ENV['PRELOAD_BUNDLER'] == 'true'
 # The normal context probe is isolated. Exercise the same loader in this VM
 # after an unrelated library has required its own bundler.rb helper.
 entrypoint = ENV.fetch('RUBYOPT').sub(/\A-r/, '')
-path = File.join(File.dirname(entrypoint), 'mod/bundler.rb')
-loader = Module.new
-loader.module_eval(File.read(path), path)
+require File.expand_path('../test/support/modules', File.dirname(entrypoint))
+loader = TestModules.import('bundler')
 loader.send(:require!)
 raise 'Bundler was not loaded' unless defined?(Bundler::VERSION)
 raise 'Foreign Bundler root selected' if $LOAD_PATH.include?(File.join(__dir__, 'bootsnap'))

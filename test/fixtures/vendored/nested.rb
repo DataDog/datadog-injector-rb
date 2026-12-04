@@ -1,3 +1,5 @@
+#!/usr/bin/env ruby
+
 raise 'Nested Ruby could not load the bundle' unless system(RbConfig.ruby, '-e', "require 'rack'; require 'datadog'")
 
 Bundler.with_unbundled_env do

@@ -303,7 +303,7 @@ module BundleSelectionTest
         ENV['DD_INTERNAL_RUBY_INJECTOR_PATCH'] = 'not proof of a reusable bundle'
         refuse(dir, 'bundler.active')
       end,
-      'legacy no-op does not select and direct calls remain protected' => proc do |dir|
+      'suppression context cannot authorise a deferred selection' => proc do |dir|
         Bundler.setup(:default)
         ENV['DD_INTERNAL_RUBY_INJECTOR'] = 'false'
         ENV.delete('DD_INTERNAL_RUBY_INJECTOR_PATCH')
@@ -313,17 +313,19 @@ module BundleSelectionTest
         events = []
         telemetry = TestModules.import('telemetry')
         telemetry.define_singleton_method(:emit) { |points, *options| events << [points, options.first] }
-        Context.define_singleton_method(:eval) { context }
-        # Main must use the same captured route as the guard, even if ENV
-        # changes between observing that route and executing it.
+        Context.define_singleton_method(:eval) { |*args| context }
+        # The common no-op contract remains intact, but an observed request
+        # attempts selection rather than treating suppression as adoption.
         ENV['DD_INTERNAL_RUBY_INJECTOR'] = 'true'
         before = state(dir)
-        TestModules.import('main')
-        assert('no-op mutated the application') { state(dir) == before }
-        assert('no-op changed its existing conclusion') do
+        main = TestModules.import('main')
+        main.call(context[:boot], :requested)
+        assert('refused deferred selection mutated the application') { state(dir) == before }
+        assert('false marker authorised an active deferred selection') do
           events.size == 2 &&
             events.first[0].first[:name] == 'library_entrypoint.start' &&
-            events.last[0].first == { :name => 'library_entrypoint.complete', :tags => ['reason:internal.skip'] }
+            events.last[0].first[:name] == 'library_entrypoint.abort' &&
+            events.last[0].first[:tags].include?('reason:bundler.active')
         end
         error = begin
           Injector.call(context)
@@ -346,7 +348,7 @@ module BundleSelectionTest
         assert('inspection changed state') { state(dir) == before }
         refuse(dir, 'bundler.state')
       end,
-      'unknown state does not change the legacy no-op route' => proc do |dir|
+      'unknown state is not adopted after suppression' => proc do |dir|
         ENV['DD_INTERNAL_RUBY_INJECTOR'] = 'false'
         ENV['DD_INTERNAL_RUBY_INJECTOR_PATCH'] = 'raw patch value'
         Bundler.instance_variable_set(:@rubygems, Object.new)
@@ -356,12 +358,16 @@ module BundleSelectionTest
         adapter = TestModules.import('bundler')
         patched = false
         adapter.define_singleton_method(:patch!) { patched = true }
+        context = Context.eval
+        assert('common no-op guard contract changed') { Guard.call(context).nil? }
         before = state(dir)
-        TestModules.import('main')
-        assert('unknown state blocked existing re-entry patches') { patched }
-        assert('unknown no-op mutated application state') { state(dir) == before }
-        assert('unknown no-op changed its existing conclusion') do
-          events.size == 2 && events.last[0].first[:name] == 'library_entrypoint.complete'
+        main = TestModules.import('main')
+        main.call(context[:boot], :requested)
+        assert('unknown state authorised re-entry patches') { !patched }
+        assert('refusal mutated application state') { state(dir) == before }
+        assert('unknown state authorised a deferred selection') do
+          events.size == 2 && events.last[0].first[:name] == 'library_entrypoint.abort' &&
+            events.last[0].first[:tags].include?('reason:bundler.state')
         end
       end,
       'boot snapshot remains raw across status probing' => proc do |dir|

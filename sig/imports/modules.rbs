@@ -15,8 +15,9 @@ module Imports
     extend Loader
 
     def self.isolate: () { () -> untyped } -> untyped
-    def self.package: () -> untyped
+    def self.package: () -> injector_package
     def self.boot: () -> bundle_boot_context
+    def self.entry: (?bundle_boot_context boot_status) -> injection_entry_context
     def self.eval: (?bundle_boot_context boot_status) -> injection_context
 
     class IsolatedError = ::IsolatedError
@@ -25,6 +26,8 @@ module Imports
   module Guard
     extend Loader
 
+    def self.entry: (injection_entry_context) -> Array[{ name: String, reason: String, ?value: untyped }]
+    def self.intent: (:requested | :unrequested | :unsupported | :interrupted) -> Array[{ name: String, reason: String, ?value: untyped }]
     def self.call: (injection_context) -> Array[{ name: String, reason: String, ?value: untyped }]?
   end
 

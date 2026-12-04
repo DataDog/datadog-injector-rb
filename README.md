@@ -166,13 +166,12 @@ error_type:Bundler::GemNotFound
 
 The selection rule is:
 
-- Skip our own `InjectionError` wrappers, selecting their first non-injector
-  cause. Wrapper traversal is bounded and detects cycles.
+- Unwrap the single `InjectionError` wrapper added by our injector, selecting
+  its cause. Other exception wrappers keep their own type.
 - For an `IsolatedError`, use the captured original class name.
 - Otherwise, use the exception's class name without walking its causes.
-- Use `unknown` for missing exceptions, unresolvable wrapper chains, or names
-  outside an ASCII Ruby constant path, including anonymous classes and module
-  paths containing object addresses.
+- Use `unknown` for missing exceptions or names outside an ASCII Ruby constant
+  path, including anonymous classes and module paths containing object addresses.
 
 For example, `reason:exc.fatal` can now be accompanied by
 `error_type:NoMethodError`. A third-party wrapper retains its own type.

@@ -114,7 +114,7 @@ module InjectionFailuresTest
       descriptors = Dir['/proc/self/fd/*'].length if File.directory?('/proc/self/fd')
 
       3.times do
-        TestModules.assert_equal([nil, 'fs.write'], Injector.call(context).take(2))
+        TestModules.assert_equal([nil, 'fs.write', 'Errno::EISDIR'], Injector.call(context))
         TestModules.assert_equal('false', ENV['DD_INTERNAL_RUBY_INJECTOR'])
         TestModules.assert_equal(false, File.exist?(marker))
         TestModules.assert_equal(descriptors, Dir['/proc/self/fd/*'].length) if descriptors

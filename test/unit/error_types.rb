@@ -31,15 +31,11 @@ module ErrorTypesTest
 
     wrapper = Injector::Patch::Injector::InjectionError
     check_failure(exception, 'ErrorTypesTest::ApplicationError')
-    check_failure(wrapper.new('outer wrapper', wrapper.new('inner wrapper', exception)),
+    check_failure(wrapper.new('injection wrapper', exception),
       'ErrorTypesTest::ApplicationError')
     check_failure(wrapper.new('no cause'), 'unknown')
-    cycle = wrapper.new('cycle')
-    cycle.instance_variable_set(:@cause, cycle)
-    check_failure(cycle, 'unknown')
-    deep = exception
-    (Context::IsolatedError::MAX_CHAIN_LENGTH + 1).times { deep = wrapper.new('nested', deep) }
-    check_failure(deep, 'unknown')
+    TestModules.assert_equal(exception, Injector.send(:original_exception, exception))
+    TestModules.assert_equal(nil, Injector.send(:original_exception, wrapper.new('no cause')))
 
     if Process.respond_to?(:fork)
       boxed = begin

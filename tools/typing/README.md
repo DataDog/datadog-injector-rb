@@ -6,6 +6,8 @@ extracting methods, or maintaining a copied implementation:
 - `src/mod/injector.rb`: `Err`, exception wrappers, failure tuple construction,
   and optional wrapper-cause selection.
 - `src/mod/context.rb`: exception snapshots and `IsolatedError` construction.
+- `src/mod/report.rb`: exception-type selection and result metadata, using
+  the same import contracts as the injector.
 
 ## Run
 
@@ -37,18 +39,41 @@ of the Docker runtime matrix. It is also a dependency of `Test (complete)`.
 The runtime loader evaluates each `src/mod/*.rb` file in its own anonymous
 module. Steep cannot discover that structure by running `module_eval`.
 
-Each checked source file therefore has its own `unreferenced!` target. Its RBS
-declarations describe that file's local classes and constants at the target's
-root. A comment-only `@type self` annotation gives the module body a static
-name (`InjectorScope` or `ContextScope`) with typed singleton methods and an
-`import` entry point. Those names do not become runtime constants, and no
-methods are added to the core `Object` signatures. For example, the injector
-target's `Err` describes the actual `class Err` in that file, and its `CONTEXT`
-declaration is the trusted interface of an import.
-The context target independently checks its own `IsolatedError` implementation.
+Each checked source file has its own `unreferenced!` target. Its local classes,
+constants, and private helper signatures stay in that target. Shared records
+and tuples live in `sig/types`; the public import contracts live in
+`sig/imports`, loaded by the common `types` target.
 
-`unreferenced!` prevents these local names and different module-body methods
-from leaking between targets. Shared records and tuples live in `sig/types`.
+`Imports::Loader` declares the literal import names once. For example,
+`import 'context'` returns `singleton(Imports::Context)`, and `import 'report'`
+returns `singleton(Imports::Report)`. Importing targets type their constants
+with those same singleton types:
+
+```rbs
+CONTEXT: singleton(Imports::Context)
+REPORT: singleton(Imports::Report)
+```
+
+The context and report source files identify their anonymous module bodies
+with comment-only annotations:
+
+```ruby
+# @type self: singleton(Imports::Context)
+```
+
+Their implementations are therefore checked against the same method contracts
+that type their callers, rather than separately maintained boundary methods.
+The injector's local helper scope still uses `InjectorScope` and extends the
+same `Imports::Loader` contract.
+
+The context exception has one shared `IsolatedError` declaration, exposed as
+`Imports::Context::IsolatedError` through an RBS class alias. Both the context
+implementation and callers use that same class contract; there is no second
+stub exception for imported accesses.
+
+`unreferenced!` prevents target-local names from leaking between targets.
+These are checker-only identities: no `Imports` modules or global exception
+classes are created at runtime, and no core `Object` signatures are changed.
 No production code is wrapped or generated for the checker.
 
 ## What is checked, and what is trusted
@@ -78,14 +103,28 @@ unchecked:
 
 - Bundler dependency/specification/checksum objects and version-specific APIs.
 - The nested environment/context hash and the generic Marshal result protocol.
-- The runtime loader and the implementations of imported modules outside the
-  two targets, including exception-type selection and result metadata.
+- The runtime loader and the implementations of the log, process, Bundler,
+  Ruby, and runtime helper modules. Their imported APIs are declared once,
+  but their bodies are not checked by this pilot.
 
-Import signatures are trusted contracts, not verified links between runtime
-module instances. Core signatures describe the modern checker runtime, not
-all supported Ruby versions. RBS cannot prove that a string has no child-only
-instance variables, or that a cause chain is acyclic. Runtime tests remain
-necessary. A passing check is not whole-project type safety.
+The context and report method bodies now share their callers' contracts.
+Strict assignment diagnostics reject binding an imported constant to the
+wrong declared module type; that diagnostic is only a hidden hint under
+Steep's default profile. The import mapping still describes, rather than
+verifies, what the actual loader returns at runtime.
+
+Shared declarations also introduce names that exist only in the checker:
+bare `IsolatedError` is visible to all targets, although the real class exists
+only inside the context module. Using that bare name in report or injector
+source can type-check but raise `NameError` at runtime; those files must use
+`CONTEXT::IsolatedError`. Direct `Imports::Context` references have the same
+limitation because no runtime `Imports` namespace exists. Target isolation
+does not hide deliberately shared names.
+
+Core signatures describe the modern checker runtime, not all supported Ruby
+versions. RBS cannot prove that a string has no child-only instance variables,
+or that a cause chain is acyclic. Runtime tests remain necessary. A passing
+check is not whole-project type safety.
 
 Missing definitions are errors for recognised class/module implementations.
 That is not a completeness proof for the top-level anonymous scopes modelled
@@ -113,6 +152,13 @@ and introduces one defect at a time:
 10. Introduce unparseable source; require `Ruby::SyntaxError`.
 11. Trigger an internal checker failure; require the runner to reject it
     even when Steep's process exits successfully.
+12. Pass a string to the imported exception-type method; require
+   `Ruby::ArgumentTypeMismatch`.
+13. Return an integer from that method's actual implementation; require
+   `Ruby::MethodBodyTypeMismatch`.
+14. Add a required argument to the actual context isolation implementation;
+   require `Ruby::MethodParameterMismatch`.
+15. Call the report API on a direct context import; require `Ruby::NoMethod`.
 
 For ordinary source defects, the runner requires exactly the expected source
 diagnostics and failure exit status. A control may expect several diagnostics;
@@ -139,6 +185,9 @@ contracts explicit:
   `set_backtrace` method.
 - Parse forced guardrail names with a direct hash-building loop instead of
   the `tap`/`break` expression, whose return Steep cannot infer.
+- Fetch the sole abort reason explicitly after the one-element guard; Steep
+  does not narrow `Array#first` from an array-length check.
 
-The next useful extension would be checking the report module against
-the shared snapshot/tuple contracts, followed by a typed context record.
+The next useful extension would be a typed context record and additional
+checked providers, without treating runtime loader identity as statically
+proven.

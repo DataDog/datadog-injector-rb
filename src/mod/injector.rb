@@ -10,6 +10,7 @@ module Patch
   module Injector
     # Custom exceptions for granular error reporting
     class InjectionError < StandardError
+      # @dynamic cause
       attr_reader :cause
 
       def initialize(message, cause = nil)
@@ -217,6 +218,7 @@ module Patch
 end
 
 class Err
+  # @dynamic code, message, cause
   attr_reader :code, :message, :cause
 
   def initialize(code, e)

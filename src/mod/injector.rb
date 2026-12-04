@@ -367,10 +367,9 @@ class << self
       # back rather than recomputing it.
       ENV['GEM_PATH'] = Gem.path.join(File::PATH_SEPARATOR)
 
+      # Export the home for child VMs and refresh this VM before the Bundler
+      # patch derives its bundle path from Gem.dir.
       ENV['GEM_HOME'] = app_bundle_path
-
-      # The Bundler patch derives its bundle path from Gem.dir. Refresh it
-      # before Bundler caches the old home as the Git gem installation path.
       Gem.paths = { 'GEM_HOME' => ENV['GEM_HOME'], 'GEM_PATH' => ENV['GEM_PATH'] }
 
       BUNDLER.patch!

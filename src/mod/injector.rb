@@ -218,7 +218,9 @@ class Err
   def initialize(code, e)
     @code = code
     @message = e.message
-    @cause = e.respond_to?(:cause) ? "(#{e.cause.class}): #{e.cause.message}" : nil
+    @cause = if e.respond_to?(:cause) && (cause = e.cause)
+               "(#{cause.class}): #{cause.message}"
+             end
   end
 
   def to_s
@@ -269,7 +271,8 @@ class << self
         File.write(datadog_gemfile, File.read(app_gemfile))
         File.write(datadog_lockfile, File.read(app_lockfile))
       rescue StandardError => e
-        return [nil, *Err.new("fs.write", e).to_a]
+        # Return through the isolation envelope, rather than unwinding the child process.
+        next [nil, *Err.new("fs.write", e).to_a]
       end
 
       gems = package_locked.specs.map { |spec| Bundler::Dependency.new(spec.name, spec.version.to_s, options_for(spec)) }.uniq

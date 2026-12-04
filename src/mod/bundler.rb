@@ -141,8 +141,12 @@ class << self
       version ? gem('bundler', version) : gem('bundler')
 
       spec = Gem.loaded_specs['bundler']
-      # Bundler may already have been required before the injector ran.
-      loaded = $LOADED_FEATURES.find { |path| path =~ %r{/bundler\.rb\z} }
+      # A prior require can select a root before this loader runs. Ignore
+      # unrelated helpers such as bootsnap/bundler.rb.
+      loaded = $LOADED_FEATURES.find do |path|
+        path =~ %r{/bundler\.rb\z} &&
+          File.file?(File.join(File.dirname(path), 'bundler', 'version.rb'))
+      end
       @bundler_require_path = if loaded
         File.dirname(loaded)
       else
@@ -154,6 +158,8 @@ class << self
       # Default-gem activation does not add full_require_paths to $LOAD_PATH.
       # Keep application requires on the same root as our absolute requires,
       # including when a full copy coexists with Bundler in site_ruby.
+      # Bundler's own executable prepends its gem root, so preferring the
+      # site_ruby copy instead would only move the conflict to CLI startup.
       if @bundler_require_path && !$LOAD_PATH.include?(@bundler_require_path)
         $LOAD_PATH.unshift(@bundler_require_path)
       end

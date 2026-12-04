@@ -367,11 +367,10 @@ class << self
       # back rather than recomputing it.
       ENV['GEM_PATH'] = Gem.path.join(File::PATH_SEPARATOR)
 
-      # Set GEM_HOME in ENV for child processes. This does not reset @paths
-      # or Gem.dir in the current process, but child processes (and any
-      # future Gem.paths reset) will resolve GEM_HOME to the app's bundle
-      # path, where app gems are installed.
+      # Export the home for child VMs and refresh this VM before the Bundler
+      # patch derives its bundle path from Gem.dir.
       ENV['GEM_HOME'] = app_bundle_path
+      Gem.paths = { 'GEM_HOME' => ENV['GEM_HOME'], 'GEM_PATH' => ENV['GEM_PATH'] }
 
       BUNDLER.patch!
     else

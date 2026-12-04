@@ -1,0 +1,4 @@
+# Core RBS does not yet describe this public RubyGems method.
+class Gem::BasicSpecification
+  def base_dir: () -> String
+end

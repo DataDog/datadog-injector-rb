@@ -125,12 +125,102 @@ Test results show telemetry events and injection status for each scenario, valid
 3. Proper reason codes for abort when applicable
 4. Successful completion in compatible environments
 
+### Released RubyGems and Bundler versions
+
+The injector's component guards accept RubyGems 3.4 to below 5 and Bundler
+2.4 to below 5. RubyGems and Bundler 4.1.1 are tested together and independently
+against the canonical Ruby 4.0 container, without changing its installed
+versions or the host's gems:
+
+```bash
+nix develop --command ruby test/bin/components.rb 4.1.1 4.1.1 --smoke
+nix develop --command ruby test/bin/components.rb 4.0.19 4.1.1 --smoke
+nix develop --command ruby test/bin/components.rb 4.1.1 4.0.19 --smoke
+```
+
+The runner builds a local, disposable image from
+`ghcr.io/datadog/images-rb/engines/ruby:4.0-centos`, verifies the selected
+versions, and runs the existing hot, force-Ruby, vendored, deployment,
+frozen, binary, and partial-install fixtures. Each invocation uses separate
+application gem volumes and a copy of the package manifests.
+It removes its image, volumes, and package copy afterwards. Existing
+`--filter` options also apply. Omit `--smoke` to run the complete Ruby 4.0
+fixture matrix, or use `4.0.19 4.0.19` for the unchanged-component control.
+
+Injection preserves the selected Bundler's installation directory when
+changing gem paths. Otherwise a separately installed Bundler can disappear
+from discovery and be replaced by RubyGems' default version.
+
+Bundler 4.1 may include a Ruby-source fallback alongside a gem's native
+variants in the lockfile. The binary-resolution check requires the
+application's native variants to survive injection; it does not reject
+that fallback. The binary fixture also checks that the selected native
+version and platform belong to the application's original lockfile.
+
+These profiles do not qualify Git sources: the canonical image currently
+ships Git 1.8.3.1, below modern Bundler's minimum. They do not change the
+runtime image policy or the packaged tracer versions.
+
+Native Nokogiri loading is also outside these profiles: the current
+precompiled gem requires glibc 2.28, newer than the canonical CentOS image.
+The binary fixture tests resolution and activation, not that extension's
+ABI compatibility.
+
 ## Development
 
 This project optionally uses Nix for simple development environment management. To set up a development environment:
 
 1. [Install Nix](https://nixos.org/download/) if you haven't already
 2. Run `nix develop` (or its older incantation `nix-shell`)
+
+The [RBS/Steep pilot](tools/typing/README.md) checks exception reporting and
+snapshot contracts with development-only dependencies.
+
+### Exceptions across process isolation
+
+`context.isolate` transports successful values and failures in separate result
+envelopes. Exceptions may reference classes loaded only in the child process,
+so failures cross the pipe as plain strings, arrays, and hashes. The parent
+raises a `context::IsolatedError`, a `StandardError` subclass within the imported
+module, without trying to load the original exception classes.
+
+The box exposes `original_class`, `original_ancestors`, `original_message`, and
+the original backtrace. `causes` contains textual snapshots of nested exceptions.
+Snapshots stop at a repeated exception or 16 exceptions in total;
+`causes_truncated` records whether more of the chain was omitted. The displayed
+message retains the `OriginalClass: message` format. Runtimes without `fork`
+continue to execute the block directly.
+
+Diagnostic access can itself raise. Capture therefore runs after leaving the
+child's rescue and falls back to a fixed primitive snapshot if any diagnostic
+method fails: class `unknown`, no ancestors or backtrace, the message
+`Exception diagnostics could not be captured`, and a truncated cause chain.
+Non-exception causes are omitted, with truncation recorded. Nil and other
+string-convertible diagnostic messages are converted to plain strings.
+
+### Exception types
+
+Each `library_entrypoint.error` point also carries exactly one `error_type` tag,
+without changing its existing reason or result metadata:
+
+```text
+reason:bundler.inject.resolve
+error_type:Bundler::GemNotFound
+```
+
+The selection rule is:
+
+- Unwrap the single `InjectionError` wrapper added by our injector, selecting
+  its cause. Other exception wrappers keep their own type.
+- For an `IsolatedError`, use the captured original class name.
+- Otherwise, use the exception's class name without walking its causes.
+- Use `unknown` for missing exceptions or names outside an ASCII Ruby constant
+  path, including anonymous classes and module paths containing object addresses.
+
+For example, `reason:exc.fatal` can now be accompanied by
+`error_type:NoMethodError`. A third-party wrapper retains its own type.
+Messages and backtraces are not included in tags. Start, abort, and completion
+points do not carry `error_type`.
 
 ## License
 

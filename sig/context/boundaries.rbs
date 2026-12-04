@@ -1,0 +1,10 @@
+# Private implementation helpers remain local to the provider target.
+module Imports::Context
+  def self.primitive: (untyped) -> untyped
+  def self.fs: (untyped) -> untyped
+end
+
+PROCESS: singleton(Imports::Process)
+BUNDLER: singleton(Imports::Bundler)
+RUBY: singleton(Imports::Ruby)
+RUNTIME: singleton(Imports::Runtime)

@@ -24,7 +24,7 @@ context_status = begin
                    log.info { "inject:fatal at:context exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
 
                    telemetry.emit([
-                     { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal"] },
+                     { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal", "error_type:#{report.error_type(e)}"] },
                    ], { :result => report.raised(e) })
 
                    nil # NOOP: falls through to end
@@ -43,7 +43,7 @@ unless context_status.nil?
              log.info { "inject:fatal at:guard exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
 
              telemetry.emit([
-               { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal"] },
+               { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal", "error_type:#{report.error_type(e)}"] },
              ], { :result => report.raised(e) })
 
              :exc
@@ -83,18 +83,18 @@ unless context_status.nil?
         { :name => 'library_entrypoint.complete', :tags => ["reason:internal.skip"] },
       ], { :result => report.cached })
     else
-      injected, err = begin
-                        # TODO: pass args, e.g context, location, etc...
-                        injector.call(context_status)
-                      rescue StandardError => e
-                        log.info { "inject:fatal at:injector exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
+      injected, err, error_type = begin
+                                   # TODO: pass args, e.g context, location, etc...
+                                   injector.call(context_status)
+                                 rescue StandardError => e
+                                   log.info { "inject:fatal at:injector exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
 
-                        telemetry.emit([
-                          { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal"] },
-                        ], { :result => report.raised(e) })
+                                   telemetry.emit([
+                                     { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal", "error_type:#{report.error_type(e)}"] },
+                                   ], { :result => report.raised(e) })
 
-                        [nil, :exc]
-                      end
+                                   [nil, :exc]
+                                 end
 
       case err
       when :exc
@@ -103,7 +103,7 @@ unless context_status.nil?
         log.info { "inject:error err:#{err.inspect}" }
 
         telemetry.emit([
-          { :name => 'library_entrypoint.error', :tags => ["reason:#{err}"] },
+          { :name => 'library_entrypoint.error', :tags => ["reason:#{err}", "error_type:#{error_type || 'unknown'}"] },
         ], { :result => report.errored(err) })
       else
         log.info { 'inject:complete' }

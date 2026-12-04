@@ -1,13 +1,16 @@
 # ruby-version-min: 1.8.7
+# @type self: singleton(InjectorScope)
 
 LOG = import 'log'
 CONTEXT = import 'context'
 BUNDLER = import 'bundler'
+REPORT = import 'report'
 
 module Patch
   module Injector
     # Custom exceptions for granular error reporting
     class InjectionError < StandardError
+      # @dynamic cause
       attr_reader :cause
 
       def initialize(message, cause = nil)
@@ -38,7 +41,14 @@ module Patch
       # TODO: also it does not uses gempfile_path: report upstream?
       # Bundler.definition.ensure_equivalent_gemfile_and_lockfile(true)
 
-      Bundler.settings.temporary(:deployment => false, :frozen => false) do
+      # Deployment supplies an implicit vendor/bundle path. Preserve Bundler's
+      # selected path root, without its Ruby scope, before relaxing deployment.
+      path = Bundler.settings.path
+      # Older Bundler validates temporary relative paths against Dir.pwd.
+      # Configured bundle roots are relative to the Gemfile, not the caller.
+      root = path.explicit_path && File.expand_path(path.explicit_path, Bundler.root)
+      Bundler.settings.temporary(:deployment => false, :frozen => false,
+                                 :path => root, 'path.system' => path.system_path) do
         builder = Bundler::Dsl.new
 
         # Gemfile original contents: read, parse, evaluate
@@ -184,9 +194,11 @@ module Patch
         raise "Package lockfile does not contain checksums"
       end
 
+      # @type var package_specs: Hash[String, untyped]
       package_specs = {}
       package_locked.specs.each { |spec| package_specs[spec.lock_name] = spec }
 
+      # @type var injected_names: Hash[String, bool]
       injected_names = {}
       @deps.each { |dependency| injected_names[dependency.name] = true }
 
@@ -213,12 +225,15 @@ module Patch
 end
 
 class Err
+  # @dynamic code, message, cause
   attr_reader :code, :message, :cause
 
   def initialize(code, e)
     @code = code
     @message = e.message
-    @cause = e.respond_to?(:cause) ? "(#{e.cause.class}): #{e.cause.message}" : nil
+    @cause = if e.respond_to?(:cause) && (cause = e.cause)
+               "(#{cause.class}): #{cause.message}"
+             end
   end
 
   def to_s
@@ -245,10 +260,12 @@ class << self
     package_lockfile = context[:inject][:ruby][:package][:lockfile]
 
     # TODO: capture stdout+stderr
-    gemfile, err, msg, cause = CONTEXT.isolate do
-      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{context[:bundler][:bundle_path]}:#{ENV['GEM_PATH']}" }
-
+    gemfile, err, msg, cause, error_type = CONTEXT.isolate do
+      # Select Bundler before replacing discovery paths: its installed version
+      # need not be RubyGems' default, nor live in the app or injector bundle.
       BUNDLER.send(:require!)
+      bundler_gem_home = Gem.loaded_specs.fetch('bundler').base_dir
+      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{context[:bundler][:bundle_path]}:#{bundler_gem_home}:#{ENV['GEM_PATH']}" }
 
       # pinpoint app gemfile and lockfile
       app_gemfile  = context[:bundler][:gemfile]
@@ -269,7 +286,8 @@ class << self
         File.write(datadog_gemfile, File.read(app_gemfile))
         File.write(datadog_lockfile, File.read(app_lockfile))
       rescue StandardError => e
-        return [nil, *Err.new("fs.write", e).to_a]
+        # Return through the isolation envelope, rather than unwinding the child process.
+        next failure('fs.write', e)
       end
 
       gems = package_locked.specs.map { |spec| Bundler::Dependency.new(spec.name, spec.version.to_s, options_for(spec)) }.uniq
@@ -288,19 +306,19 @@ class << self
 
         [datadog_gemfile, nil]
       rescue Patch::Injector::GemfileEvalError => e
-        [nil, *Err.new("bundler.inject.gemfile.eval", e).to_a]
+        failure('bundler.inject.gemfile.eval', e)
       rescue Patch::Injector::GemfileInjectError => e
-        [nil, *Err.new("bundler.inject.gemfile.inject", e).to_a]
+        failure('bundler.inject.gemfile.inject', e)
       rescue Patch::Injector::ResolutionError => e
-        [nil, *Err.new("bundler.inject.resolve", e).to_a]
+        failure('bundler.inject.resolve', e)
       rescue Patch::Injector::GemfileWriteError => e
-        [nil, *Err.new("bundler.inject.gemfile.write", e).to_a]
+        failure('bundler.inject.gemfile.write', e)
       rescue Patch::Injector::LockfileWriteError => e
-        [nil, *Err.new("bundler.inject.lockfile.write", e).to_a]
+        failure('bundler.inject.lockfile.write', e)
       rescue Patch::Injector::InjectionError => e
-        [nil, *Err.new("bundler.inject", e).to_a]
+        failure('bundler.inject', e)
       rescue StandardError => e
-        [nil, *Err.new("bundler.inject.unknown", e).to_a]
+        failure('bundler.inject.unknown', e)
       end
     end
 
@@ -308,7 +326,7 @@ class << self
 
     if err
       LOG.debug { "injector:error code:#{err} msg:#{msg.inspect} cause:#{cause.inspect}"}
-      return [nil, err]
+      return [nil, err, error_type]
     end
 
     return [false, nil] unless gemfile
@@ -349,6 +367,9 @@ class << self
     #    that child processes (e.g. via `bundle exec`) can re-apply the
     #    patch. See main.rb's re-entry path.
     if mode == :deployment || mode == :vendored
+      # Keep the same Bundler discoverable to RubyGems' executable wrapper.
+      BUNDLER.send(:require!)
+      bundler_gem_home = Gem.loaded_specs.fetch('bundler').base_dir
       app_bundle_path = context[:bundler][:bundle_path]
 
       ENV['DD_INTERNAL_RUBY_INJECTOR_PATCH'] = "mode=#{mode},path=#{package_gem_home}:#{app_bundle_path}"
@@ -359,7 +380,7 @@ class << self
       # PathSupport#split_gem_path splits GEM_PATH, appends GEM_HOME, and
       # deduplicates. Note: Gem.paths= does NOT modify ENV — it only sets
       # the in-memory @paths and updates Gem::Specification.dirs.
-      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{app_bundle_path}" }
+      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{app_bundle_path}:#{bundler_gem_home}" }
 
       # Persist the fully resolved Gem.path to ENV for child processes.
       # Gem.path may include additional entries beyond what we explicitly set
@@ -367,11 +388,10 @@ class << self
       # back rather than recomputing it.
       ENV['GEM_PATH'] = Gem.path.join(File::PATH_SEPARATOR)
 
-      # Set GEM_HOME in ENV for child processes. This does not reset @paths
-      # or Gem.dir in the current process, but child processes (and any
-      # future Gem.paths reset) will resolve GEM_HOME to the app's bundle
-      # path, where app gems are installed.
+      # Export the home for child VMs and refresh this VM before the Bundler
+      # patch derives its bundle path from Gem.dir.
       ENV['GEM_HOME'] = app_bundle_path
+      Gem.paths = { 'GEM_HOME' => ENV['GEM_HOME'], 'GEM_PATH' => ENV['GEM_PATH'] }
 
       BUNDLER.patch!
     else
@@ -380,7 +400,7 @@ class << self
       # GEM_PATH. No GEM_HOME override is needed (system default is fine),
       # and no Bundler settings patch is needed since there are no
       # deployment/path restrictions to neutralize.
-      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{ENV['GEM_PATH']}" }
+      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{Gem.path.join(File::PATH_SEPARATOR)}" }
       ENV['GEM_PATH'] = Gem.path.join(File::PATH_SEPARATOR)
     end
 
@@ -390,9 +410,22 @@ class << self
   end
 
   def options_for(spec)
+    # @type var options: Hash[String, bool | String]
     options = {}
     options['force_ruby_platform'] = true if spec.platform == Gem::Platform::RUBY
     options['require'] = 'datadog/single_step_instrument' if spec.name == 'datadog'
     options
   end
+
+  def failure(reason, exception)
+    error = Err.new(reason, exception)
+    type = REPORT.error_type(original_exception(exception))
+    [nil, error.code, error.message, error.cause, type]
+  end
+  private :failure
+
+  def original_exception(exception)
+    exception.is_a?(Patch::Injector::InjectionError) ? exception.cause : exception
+  end
+  private :original_exception
 end

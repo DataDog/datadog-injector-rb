@@ -8,6 +8,7 @@ module Imports
               | ("bundler") -> singleton(Bundler)
               | ("ruby") -> singleton(Ruby)
               | ("runtime") -> singleton(Runtime)
+              | ("guard") -> singleton(Guard)
   end
 
   module Context
@@ -15,9 +16,16 @@ module Imports
 
     def self.isolate: () { () -> untyped } -> untyped
     def self.package: () -> untyped
-    def self.eval: () -> untyped
+    def self.boot: () -> bundle_boot_context
+    def self.eval: (?bundle_boot_context boot_status) -> injection_context
 
     class IsolatedError = ::IsolatedError
+  end
+
+  module Guard
+    extend Loader
+
+    def self.call: (injection_context) -> Array[{ name: String, reason: String, ?value: untyped }]?
   end
 
   module Report

@@ -64,32 +64,41 @@ class << self
     marker = false
     replaced = false
     sources = false
+    known = true
 
     if loaded
       bundler = Object.const_get(:Bundler)
-      raise TypeError, 'Unexpected Bundler constant' unless Module === bundler
-
-      marker = !!bundler.instance_variable_get(:@setup)
-      if integration = bundler.instance_variable_get(:@rubygems)
-        changes = integration.instance_variable_get(:@replaced_methods)
-        raise TypeError, 'Unknown Bundler RubyGems state' unless Hash === changes
-        replaced = !changes.empty?
-      end
-
-      if bundler.const_defined?(:Source) && !bundler.autoload?(:Source)
-        source = bundler.const_get(:Source)
-        raise TypeError, 'Unexpected Bundler source type' unless Module === source
-        # reset! removes Bundler's marker and replacement ledger, but leaves
-        # loaded specifications behind. Resolution alone can leave this mark
-        # too, so it means ambiguous state, not completed setup.
-        sources = Gem.loaded_specs.values.any? do |spec|
-          source === spec.instance_variable_get(:@source)
+      if Module === bundler
+        marker = !!bundler.instance_variable_get(:@setup)
+        if integration = bundler.instance_variable_get(:@rubygems)
+          changes = integration.instance_variable_get(:@replaced_methods)
+          if Hash === changes
+            replaced = !changes.empty?
+          else
+            known = false
+          end
         end
+
+        if bundler.const_defined?(:Source) && !bundler.autoload?(:Source)
+          source = bundler.const_get(:Source)
+          if Module === source
+            # reset! removes the marker and ledger but leaves loaded specs.
+            # Resolution can leave this mark too; it is not completed setup.
+            sources = Gem.loaded_specs.values.any? do |spec|
+              source === spec.instance_variable_get(:@source)
+            end
+          else
+            known = false
+          end
+        end
+      else
+        known = false
       end
     end
 
     {
       :bundler_loaded => !!loaded,
+      :bundler_state_known => known,
       :bundler_setup_marker => marker,
       :bundler_rubygems_replaced => replaced,
       :bundler_spec_sources => sources,

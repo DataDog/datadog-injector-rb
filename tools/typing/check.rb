@@ -118,6 +118,18 @@ module TypeCheck
       ":result => 'aborted'",
       'Ruby::MethodBodyTypeMismatch'
     ),
+    Mutation.new(
+      'unchecked optional bundle root', 'src/mod/injector.rb',
+      'root = path.explicit_path && File.expand_path(path.explicit_path, Bundler.root)',
+      'root = File.expand_path(path.explicit_path, Bundler.root)',
+      'Ruby::ArgumentTypeMismatch'
+    ),
+    Mutation.new(
+      'invalid temporary bundle path', 'src/mod/injector.rb',
+      ":path => root, 'path.system' => path.system_path",
+      ":path => 123, 'path.system' => path.system_path",
+      'Ruby::ArgumentTypeMismatch'
+    ),
   ].freeze
 
   def self.check(directory)

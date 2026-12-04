@@ -144,6 +144,10 @@ jobs:
           DOCKER_BUILDKIT: 1
           DD_INTERNAL_RUBY_INJECTOR_LOG_LEVEL: DEBUG
 
+      - name: Exercise deferred Bundler lifecycle
+        if: matrix.ruby.engine != 'ruby' || !contains(fromJSON('["1.8", "1.9", "2.0", "2.1", "2.2", "2.3", "2.4", "2.5"]'), matrix.ruby.version)
+        run: ruby test/bin/intent.rb '${{ matrix.ruby.engine }}' '${{ matrix.ruby.version }}'
+
   components:
     name: Test components (RubyGems ${{ matrix.rubygems }}, Bundler ${{ matrix.bundler }})
     runs-on: ubuntu-24.04

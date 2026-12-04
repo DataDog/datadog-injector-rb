@@ -534,7 +534,8 @@ SUITE = [
         { env: 'BUNDLE_APP_CONFIG=config/deployment' },
         { env: ['BUNDLE_APP_CONFIG=config/path', 'BUNDLE_PATH=vendor/unused', 'BUNDLE_DEPLOYMENT=true'] },
       ] => {
-        [{ command: 'ruby' }, { command: 'load' }, {}] => {
+        [{ command: 'ruby' }, { command: 'load' }, {},
+         { command: 'subdirectory', env: 'BUNDLE_PATH_RELATIVE_TO_CWD=true' }] => {
           [
             { engine: 'ruby', version: '2.6' },
             { engine: 'ruby', version: '2.7' },
@@ -1340,6 +1341,10 @@ def main(argv)
                               isolated: group[:isolated],
                               network: true,
                               title: 'install fixture with injection'
+                        elsif group[:command] == 'subdirectory'
+                          run env, 'ruby', '-Csub', '../stub.rb',
+                              engine: group[:engine], version: group[:version],
+                              isolated: group[:isolated], network: network, title: 'run fixture from a subdirectory'
                         elsif group[:command] == 'ruby' || group[:command] == 'load'
                           # Ruby's exec path starts a fresh VM and can hide stale
                           # RubyGems state. Exercise setup in the injected VM too.

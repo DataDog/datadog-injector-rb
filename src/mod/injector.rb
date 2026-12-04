@@ -41,8 +41,11 @@ module Patch
       # Deployment supplies an implicit vendor/bundle path. Preserve Bundler's
       # selected path root, without its Ruby scope, before relaxing deployment.
       path = Bundler.settings.path
+      # Older Bundler validates temporary relative paths against Dir.pwd.
+      # Configured bundle roots are relative to the Gemfile, not the caller.
+      root = path.explicit_path && File.expand_path(path.explicit_path, Bundler.root)
       Bundler.settings.temporary(:deployment => false, :frozen => false,
-                                 :path => path.explicit_path, 'path.system' => path.system_path) do
+                                 :path => root, 'path.system' => path.system_path) do
         builder = Bundler::Dsl.new
 
         # Gemfile original contents: read, parse, evaluate

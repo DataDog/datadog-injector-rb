@@ -14,11 +14,13 @@ require File.expand_path('../support/modules', File.dirname(__FILE__))
 # Control Bundler failures while exercising the actual injector and isolation boundary.
 module Bundler
   VERSION = '2.6.0'
+  Path = Struct.new(:explicit_path, :system_path)
   class GemNotFound < StandardError; end
   class SolveFailure < StandardError; end
   class << self
     attr_accessor :failure
     def settings; self; end
+    def path; Path.new(nil, true); end
     def temporary(options); yield; end
     def read_file(path); File.read(path); end
   end
@@ -72,7 +74,13 @@ end
 module InjectionFailuresTest
   Injector = TestModules.import('injector')
   class << Injector::BUNDLER
-    def require!(feature = 'bundler'); end
+    def require!(feature = 'bundler')
+      Gem.loaded_specs['bundler'] = Gem::Specification.new do |spec|
+        spec.name = 'bundler'
+        spec.version = Bundler::VERSION
+      end
+      false
+    end
   end
 
   def self.run

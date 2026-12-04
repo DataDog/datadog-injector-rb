@@ -1239,7 +1239,7 @@ end
 class Context
   attr_reader :telemetry, :path
 
-  def initialize(telemetry: telemetry, path: path)
+  def initialize(telemetry:, path:)
     @telemetry = telemetry
     @path = path
   end

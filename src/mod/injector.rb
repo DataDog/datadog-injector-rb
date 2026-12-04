@@ -408,14 +408,7 @@ class << self
   private :failure
 
   def original_exception(exception)
-    seen = []
-    while exception.is_a?(Patch::Injector::InjectionError)
-      return nil if seen.length >= CONTEXT::IsolatedError::MAX_CHAIN_LENGTH || seen.any? { |previous| previous.equal?(exception) }
-
-      seen << exception
-      exception = exception.cause
-    end
-    exception
+    exception.is_a?(Patch::Injector::InjectionError) ? exception.cause : exception
   end
   private :original_exception
 end

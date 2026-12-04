@@ -4,8 +4,8 @@
 
 # Create a lexical scope, guaranteeing no variable escape (in `main` or otherwise)
 #
-# This Module instance is not referenced and will entirely disappear on GC (as
-# well as anything it has created)
+# This anonymous module is retained only while waiting for a Bundler request
+# or normal process exit.
 #
 # Notes:
 # - no naked constant shall be defined here, or they will leak out.
@@ -88,5 +88,5 @@ Module.new do
     end
   end
 
-  # From this unreferenced Module instance, import main module, which executes right away
+  # Main owns telemetry and arms the deferred Bundler observer.
 end.import 'main'

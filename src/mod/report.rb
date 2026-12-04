@@ -70,7 +70,7 @@ class << self
     when 'bundler.active'
       'Bundler has already set up or restricted this process'
     when 'bundler.state'
-      'Loaded specifications retain Bundler state; replacing the bundle is unsafe'
+      'Bundler state cannot be qualified for replacing the selected bundle'
     when 'bundler.unlocked'
       'The Ruby process has no dependency lock (no Gemfile.lock found)'
     when 'bundler.vendored'

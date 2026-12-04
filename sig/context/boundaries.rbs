@@ -1,0 +1,41 @@
+# A static name for this source's anonymous module scope.
+module ContextScope
+  def self.import: ("process") -> singleton(PROCESS)
+            | ("bundler") -> singleton(BUNDLER)
+            | ("ruby") -> singleton(RUBY)
+            | ("runtime") -> singleton(RUNTIME)
+
+  def self.isolate: () { () -> untyped } -> untyped
+  def self.primitive: (untyped) -> untyped
+  def self.package: () -> untyped
+  def self.fs: (untyped) -> untyped
+  def self.eval: () -> untyped
+end
+
+# The generic Marshal boundary and environment hash are deliberately unchecked.
+module PROCESS
+  def self.child_eval: () { () -> untyped } -> untyped
+  def self.exe: () -> String?
+  def self.name: () -> String
+  def self.args: () -> Array[String]
+  def self.cmdline: () -> Array[String]?
+end
+
+module BUNDLER
+  def self.status: () -> untyped
+end
+
+module RUBY
+  def self.version: () -> String
+  def self.api_version: () -> String
+  def self.engine: () -> String
+  def self.engine_version: () -> String
+  def self.platform: () -> String
+  def self.prerelease?: () -> bool
+end
+
+module RUNTIME
+  def self.name: () -> String
+  def self.version: () -> String
+  def self.platform: () -> String
+end

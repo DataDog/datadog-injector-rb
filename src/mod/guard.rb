@@ -9,8 +9,8 @@ class << self
       if boot[:bundler_setup_marker] || boot[:bundler_rubygems_replaced]
         result << { :name => 'bundler.setup', :reason => 'bundler.active' }
       end
-      if boot[:bundler_spec_sources]
-        result << { :name => 'bundler.specs', :reason => 'bundler.state' }
+      if !boot[:bundler_state_known] || boot[:bundler_spec_sources]
+        result << { :name => 'bundler.state', :reason => 'bundler.state' }
       end
     end
 

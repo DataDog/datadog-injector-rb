@@ -254,7 +254,8 @@ class << self
     # Recheck at the mutation boundary as well as reporting the boot facts
     # through the context guard. Direct callers must not replace live state.
     boot = CONTEXT.boot
-    if boot[:bundler_setup_marker] || boot[:bundler_rubygems_replaced] || boot[:bundler_spec_sources]
+    if !boot[:bundler_state_known] || boot[:bundler_setup_marker] ||
+        boot[:bundler_rubygems_replaced] || boot[:bundler_spec_sources]
       raise 'Bundler selection cannot be replaced in this process'
     end
 
@@ -414,7 +415,9 @@ class << self
     ENV['BUNDLE_GEMFILE'] = gemfile
     # Gem.paths refreshes can run post_reset hooks which read the old definition.
     # Invalidate after those lookups, before the caller consumes the new bundle.
-    Bundler.reset_paths! if defined?(Bundler)
+    if Object.const_defined?(:Bundler) && !Object.autoload?(:Bundler) && Bundler.respond_to?(:reset_paths!)
+      Bundler.reset_paths!
+    end
 
     [true, nil]
   end

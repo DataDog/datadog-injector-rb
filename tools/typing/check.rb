@@ -112,6 +112,12 @@ module TypeCheck
       "import('context').error_type(original_exception(exception))",
       'Ruby::NoMethod'
     ),
+    Mutation.new(
+      'invalid result metadata', 'src/mod/report.rb',
+      ":result => 'abort'",
+      ":result => 'aborted'",
+      'Ruby::MethodBodyTypeMismatch'
+    ),
   ].freeze
 
   def self.check(directory)
@@ -129,6 +135,9 @@ module TypeCheck
       Dir.mktmpdir('typing-', File.join(ROOT, 'tmp')) do |directory|
         # Check the full production files, changing only the defect under test.
         %w[src sig Steepfile].each { |path| FileUtils.cp_r(File.join(ROOT, path), directory) }
+        probe = 'tools/typing/contracts.rb'
+        FileUtils.mkdir_p(File.join(directory, File.dirname(probe)))
+        FileUtils.cp(File.join(ROOT, probe), File.join(directory, probe))
         path = File.join(directory, mutation.path)
         source = File.binread(path)
         unless source.scan(mutation.before).length == 1

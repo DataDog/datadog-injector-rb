@@ -14,7 +14,10 @@ module ErrorTelemetryTest
 
   def Context.eval(boot_status = boot)
     isolate { raise Errno::EACCES, 'private context details' } if ErrorTelemetryTest.stage == :context
-    { :inject => { :ruby => { :selection_required => true } } }
+    {
+      :inject => { :ruby => { :selection_required => true } },
+      :bundler => { :configuration => nil },
+    }
   end
 
   def Guard.call(context)

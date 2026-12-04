@@ -526,6 +526,16 @@ SUITE = [
         'reported result type should be success',
       ],
     },
+    { fixture: 'vendored', inject: true, injector: 'datadog', packaged: true, engine: 'ruby', script: 'nested.rb' } => {
+      [{ version: '2.7' }, { version: '3.4' }] => {
+        [{ entrypoint: 'src/injector.rb' }, { entrypoint: 'test/bin/auto_inject' }] => {
+          [{}, { command: 'load' }, { command: 'load', env: 'BUNDLE_DISABLE_EXEC_LOAD=true' }] => [
+            'telemetry should include complete',
+            'telemetry should not include error',
+          ],
+        },
+      },
+    },
     { fixture: 'partial', isolated: true, inject: true, injector: 'datadog', packaged: true } => {
       [
         { install: false, command: 'install', env: 'BUNDLE_PATH=vendor/partial' },
@@ -1293,7 +1303,8 @@ def main(argv)
           # test with local resolution by default
           env['DD_INTERNAL_RUBY_INJECTOR_RESOLUTION'] = 'remote' if group[:resolution] == :remote
 
-          env['RUBYOPT'] = "-r#{INJECTION_DIR}/src/injector.rb"
+          env['RUBYOPT'] = "-r#{INJECTION_DIR}/#{group.fetch(:entrypoint, 'src/injector.rb')}"
+          env['EXPECTED_RUBYOPT'] = env['RUBYOPT'] if group[:entrypoint]
 
           network = group[:resolution] == :remote
 
@@ -1303,8 +1314,14 @@ def main(argv)
                               isolated: group[:isolated],
                               network: true,
                               title: 'install fixture with injection'
+                        elsif group[:command] == 'load'
+                          run env, 'bundle', 'exec', "./#{group.fetch(:script)}",
+                              engine: group[:engine], version: group[:version],
+                              isolated: group[:isolated],
+                              network: network,
+                              title: 'load fixture script'
                         elsif lock
-                          run env, *%W[ bundle exec ruby stub.rb ],
+                          run env, 'bundle', 'exec', 'ruby', group.fetch(:script, 'stub.rb'),
                               engine: group[:engine], version: group[:version],
                               isolated: group[:isolated],
                               network: network,

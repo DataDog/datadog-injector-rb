@@ -11,7 +11,7 @@ module TypeCheck
   MUTATIONS = [
     Mutation.new(
       'nil exception cause (#70)', 'src/mod/injector.rb',
-      "    cause = e.cause if e.respond_to?(:cause)\n    @cause = cause ? \"(\#{cause.class}): \#{cause.message}\" : nil",
+      "    @cause = if e.respond_to?(:cause) && (cause = e.cause)\n               \"(\#{cause.class}): \#{cause.message}\"\n             end",
       '    @cause = e.respond_to?(:cause) ? "(#{e.cause.class}): #{e.cause.message}" : nil',
       'Ruby::NoMethod'
     ),

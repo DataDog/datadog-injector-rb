@@ -61,8 +61,11 @@ bundle exec ruby your_application.rb
 Boot context is captured before probing Bundler. It records loaded Bundler
 state and the inherited injector, patch, and Gemfile strings without triggering
 autoload or interpreting those strings as a valid inherited bundle.
-Callers that restore an inherited environment first can capture `Context.boot`
+Callers needing to restore an inherited environment can capture `Context.boot`
 at entry and pass it to `Context.eval(boot)` without recapturing those facts.
+These facts preserve evidence, not permission to restore: establish eligibility
+before changing parent `ENV`, `Gem.path`, or caches, using isolated probing if
+needed.
 
 Preparing a new bundle is refused when Bundler has already restricted
 RubyGems. A cleared `@setup` marker does not establish safety: grouped setup

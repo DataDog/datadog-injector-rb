@@ -1,3 +1,10 @@
+# ruby-version-min: 2.6
+
+if RUBY_VERSION.to_f < 2.6 || !Process.respond_to?(:fork)
+  puts 'Binary resolution checks require Ruby 2.6+ with fork'
+  exit
+end
+
 require 'tmpdir'
 require_relative '../bin/test'
 

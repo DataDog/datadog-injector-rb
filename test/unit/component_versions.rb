@@ -1,10 +1,9 @@
 # ruby-version-min: 1.8.7
 
-root = File.expand_path('../../src/mod', File.dirname(__FILE__))
-guard = Module.new
-guard.module_eval(File.read(File.join(root, 'guard.rb')), File.join(root, 'guard.rb'))
-report = Module.new
-report.module_eval(File.read(File.join(root, 'report.rb')), File.join(root, 'report.rb'))
+require File.expand_path('../support/modules', File.dirname(__FILE__))
+
+guard = TestModules.import('guard')
+report = TestModules.import('report')
 
 status = {
   :inject => { :ruby => { :force => {} } },

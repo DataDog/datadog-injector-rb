@@ -31,7 +31,7 @@ module Bundler
   end
 
   class Dsl
-    def eval_gemfile(path)
+    def eval_gemfile(path, contents = nil)
       raise Errno::EACCES if Bundler.failure == :eval
     end
 
@@ -53,8 +53,9 @@ module Bundler
       []
     end
 
-    def lock
+    def to_lock
       raise Errno::ENOSPC if Bundler.failure == :lock
+      ''
     end
   end
 
@@ -64,9 +65,9 @@ module Bundler
       @options = {}
     end
 
-    def build_gem_lines(conservative); ''; end
-    def append_to(path, lines)
-      raise Errno::EROFS if Bundler.failure == :append
+    def build_gem_lines(conservative)
+      raise Errno::EROFS if Bundler.failure == :gemfile
+      ''
     end
   end
 end
@@ -99,21 +100,17 @@ module InjectionFailuresTest
         [:injected, 'bundler.inject.resolve', 'Bundler::GemNotFound'],
         [:unexpected, 'bundler.inject.resolve', 'NoMethodError'],
         [:eval, 'bundler.inject.gemfile.eval', 'Errno::EACCES'],
-        [:append, 'bundler.inject.gemfile.write', 'Errno::EROFS'],
+        [:gemfile, 'bundler.inject.gemfile.write', 'Errno::EROFS'],
         [:lock, 'bundler.inject.lockfile.write', 'Errno::ENOSPC'],
       ].each do |failure, reason, type|
         Bundler.failure = failure
         TestModules.assert_equal([nil, reason, type], Injector.call(context))
       end
 
-      context[:fs][:target] = File.join(path, 'missing-directory')
-      TestModules.assert_equal([nil, 'fs.write', 'Errno::ENOENT'], Injector.call(context))
+      context[:bundler][:gemfile] = File.join(path, 'missing-Gemfile')
+      TestModules.assert_equal([nil, 'fs.read', 'Errno::ENOENT'], Injector.call(context))
 
-      # A writable application directory does not make an existing output writable.
-      context[:fs][:target] = path
-      generated = File.join(path, 'datadog.gemfile')
-      File.unlink(generated)
-      Dir.mkdir(generated)
+      context[:bundler][:gemfile] = path
       parent = Process.pid
       marker = File.join(path, 'child-at-exit')
       at_exit do
@@ -122,8 +119,8 @@ module InjectionFailuresTest
       descriptors = Dir['/proc/self/fd/*'].length if File.directory?('/proc/self/fd')
 
       3.times do
-        TestModules.assert_equal([nil, 'fs.write', 'Errno::EISDIR'], Injector.call(context))
-        TestModules.assert_equal('false', ENV['DD_INTERNAL_RUBY_INJECTOR'])
+        TestModules.assert_equal([nil, 'fs.read', 'IOError'], Injector.call(context))
+        TestModules.assert_equal(previous, ENV['DD_INTERNAL_RUBY_INJECTOR'])
         TestModules.assert_equal(false, File.exist?(marker))
         TestModules.assert_equal(descriptors, Dir['/proc/self/fd/*'].length) if descriptors
         begin
@@ -134,7 +131,7 @@ module InjectionFailuresTest
         end
       end
     end
-    puts 'Injection failures: reasons preserved; copy failures reap children without fd leaks or at_exit'
+    puts 'Injection failures: reasons preserved; read failures reap children without fd leaks or at_exit'
   ensure
     previous ? ENV['DD_INTERNAL_RUBY_INJECTOR'] = previous : ENV.delete('DD_INTERNAL_RUBY_INJECTOR')
   end

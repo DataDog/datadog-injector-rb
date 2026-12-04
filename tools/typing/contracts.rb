@@ -24,3 +24,20 @@ guard = import 'guard'
 if failures = guard.call(context.eval)
   report.aborted(failures)
 end
+status = context.eval
+bundler = import('bundler')
+memfd = import('memfd')
+payload = {
+  :gemfile_path => '/app/Gemfile',
+  :lockfile_path => '/app/Gemfile.lock',
+  :gemfile_content => "source 'https://rubygems.org'\n",
+  :lockfile_content => "GEM\n",
+  :original_gemfile_content => "source 'https://rubygems.org'\n",
+  :original_lockfile_content => "GEM\n",
+  :context => '',
+  :evaluation => '',
+} #: bundle_payload
+bundler.activate(payload, status)
+bundler.fingerprint(status)
+memfd.create(payload)
+memfd.read(nil)

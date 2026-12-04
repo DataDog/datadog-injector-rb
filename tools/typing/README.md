@@ -66,6 +66,11 @@ that type their callers, rather than separately maintained boundary methods.
 The injector's local helper scope still uses `InjectorScope` and extends the
 same `Imports::Loader` contract.
 
+`tools/typing/contracts.rb` supplies checked caller probes, not copied provider
+implementations. They use the guard's actual `{ name:, reason:, value: }` record
+shape, with and without the optional value, to keep the reporting signature
+compatible with its caller even while `main.rb` remains unchecked.
+
 The context exception has one shared `IsolatedError` declaration, exposed as
 `Imports::Context::IsolatedError` through an RBS class alias. Both the context
 implementation and callers use that same class contract; there is no second
@@ -159,6 +164,8 @@ and introduces one defect at a time:
 14. Add a required argument to the actual context isolation implementation;
    require `Ruby::MethodParameterMismatch`.
 15. Call the report API on a direct context import; require `Ruby::NoMethod`.
+16. Return an invalid result kind from abort reporting; require
+    `Ruby::MethodBodyTypeMismatch`.
 
 For ordinary source defects, the runner requires exactly the expected source
 diagnostics and failure exit status. A control may expect several diagnostics;

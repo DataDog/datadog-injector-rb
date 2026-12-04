@@ -26,7 +26,7 @@ module Imports
     def self.error_type: (Exception?) -> String
     def self.class_of: (String?) -> String?
     def self.text_for: (String?, ?untyped) -> String?
-    def self.aborted: (Array[{ reason: String, ?value: untyped }]) -> result_report
+    def self.aborted: (Array[{ name: String, reason: String, ?value: untyped }]) -> result_report
     def self.cached: () -> result_report
     def self.errored: (String) -> result_report
     def self.raised: (Exception) -> result_report

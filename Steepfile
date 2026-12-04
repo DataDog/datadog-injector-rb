@@ -1,5 +1,6 @@
 target :types do
   signature 'sig/types'
+  signature 'sig/imports'
 end
 
 target :injector do
@@ -25,4 +26,11 @@ target :context do
   end
   check 'src/mod/context.rb'
   signature 'sig/context'
+end
+
+target :report do
+  unreferenced!
+  implicitly_returns_nil!
+  check 'src/mod/report.rb'
+  signature 'sig/report'
 end

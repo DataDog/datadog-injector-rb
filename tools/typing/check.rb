@@ -84,9 +84,33 @@ module TypeCheck
     ),
     Mutation.new(
       'internal checker failure', 'src/mod/context.rb',
-      'singleton(ContextScope)',
+      'singleton(Imports::Context)',
       'singleton(MissingContextScope)',
       :internal_error
+    ),
+    Mutation.new(
+      'invalid imported argument', 'src/mod/injector.rb',
+      'REPORT.error_type(original_exception(exception))',
+      'REPORT.error_type(exception.message)',
+      'Ruby::ArgumentTypeMismatch'
+    ),
+    Mutation.new(
+      'invalid imported implementation result', 'src/mod/report.rb',
+      'String.new(name)',
+      '123',
+      'Ruby::MethodBodyTypeMismatch'
+    ),
+    Mutation.new(
+      'incompatible imported implementation arity', 'src/mod/context.rb',
+      'def isolate(&block)',
+      'def isolate(required, &block)',
+      'Ruby::MethodParameterMismatch'
+    ),
+    Mutation.new(
+      'incorrect imported API', 'src/mod/injector.rb',
+      'REPORT.error_type(original_exception(exception))',
+      "import('context').error_type(original_exception(exception))",
+      'Ruby::NoMethod'
     ),
   ].freeze
 

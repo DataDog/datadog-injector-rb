@@ -29,6 +29,7 @@ class << self
     when 'rubygems.version'              then 'incompatible_component'
     when 'bundler.version'               then 'incompatible_component'
     when 'bundler.unbundled'             then 'unsupported_binary'
+    when 'bundler.unrequested'           then 'unsupported_binary'
     when 'bundler.active'                then 'incompatible_environment'
     when 'bundler.state'                 then 'incompatible_environment'
     when 'bundler.unlocked'              then 'incompatible_component'
@@ -59,6 +60,8 @@ class << self
       "The Ruby runtime engine (#{value}) is not compatible"
     when 'runtime.forkless'
       'The Ruby runtime does not support forking'
+    when 'runtime.observer'
+      'The Ruby runtime cannot safely observe Bundler setup'
     when 'rubygems.version'
       "The Ruby runtime 'rubygems' component version in use is out of range (expected:[3.4+,<5.0] actual:#{value})"
     when 'bundler.version'
@@ -67,6 +70,8 @@ class << self
       "Bundler is configured to simulate an incompatible version (expected:<5.0 actual:#{value})"
     when 'bundler.unbundled'
       'The Ruby process is not running in a bundle (no Gemfile found)'
+    when 'bundler.unrequested'
+      'The Ruby process did not request Bundler setup or its CLI'
     when 'bundler.active'
       'Bundler has already set up or restricted this process'
     when 'bundler.state'

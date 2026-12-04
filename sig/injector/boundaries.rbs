@@ -36,6 +36,7 @@ end
 module Bundler
   VERSION: String
   def self.settings: () -> untyped
+  def self.root: () -> Pathname
   def self.local_platform: () -> untyped
   def self.reset_paths!: () -> void
   def self.read_file: (String) -> String

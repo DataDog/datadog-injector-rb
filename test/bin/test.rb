@@ -526,9 +526,16 @@ SUITE = [
         'reported result type should be success',
       ],
     },
-    { fixture: 'git', isolated: true, inject: true, injector: 'datadog', packaged: true, env: 'BUNDLE_PATH=vendor/git' } => {
-      [{}, { env: 'BUNDLE_DEPLOYMENT=true' }] => {
-        [{ command: 'ruby' }, { command: 'load' }, {}] => {
+    { fixture: 'git', isolated: true, inject: true, injector: 'datadog', packaged: true } => {
+      [
+        { env: 'BUNDLE_PATH=vendor/git' },
+        { env: ['BUNDLE_PATH=vendor/git', 'BUNDLE_DEPLOYMENT=true'] },
+        { env: 'BUNDLE_DEPLOYMENT=true' },
+        { env: 'BUNDLE_APP_CONFIG=config/deployment' },
+        { env: ['BUNDLE_APP_CONFIG=config/path', 'BUNDLE_PATH=vendor/unused', 'BUNDLE_DEPLOYMENT=true'] },
+      ] => {
+        [{ command: 'ruby' }, { command: 'load' }, {},
+         { command: 'subdirectory', env: 'BUNDLE_PATH_RELATIVE_TO_CWD=true' }] => {
           [
             { engine: 'ruby', version: '2.6' },
             { engine: 'ruby', version: '2.7' },
@@ -538,8 +545,11 @@ SUITE = [
           ] => [
             'telemetry should include complete',
             'telemetry should not include error',
+            'app gemfile should not include datadog',
+            'app lockfile should not include datadog',
             'new gemfile should include datadog',
             'new lockfile should include datadog',
+            'new lockfile should preserve checksum mode',
             'reported result type should be success',
           ],
         },
@@ -1331,6 +1341,10 @@ def main(argv)
                               isolated: group[:isolated],
                               network: true,
                               title: 'install fixture with injection'
+                        elsif group[:command] == 'subdirectory'
+                          run env, 'ruby', '-Csub', '../stub.rb',
+                              engine: group[:engine], version: group[:version],
+                              isolated: group[:isolated], network: network, title: 'run fixture from a subdirectory'
                         elsif group[:command] == 'ruby' || group[:command] == 'load'
                           # Ruby's exec path starts a fresh VM and can hide stale
                           # RubyGems state. Exercise setup in the injected VM too.

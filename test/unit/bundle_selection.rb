@@ -35,11 +35,14 @@ module BundleSelectionTest
   end
 
   def self.fixture(load_parent = true)
+    force = ENV['DD_INTERNAL_RUBY_INJECTOR_FORCE']
     ENV.keys.each do |key|
       ENV.delete(key) if key =~ /\ABUNDLE(?:R)?_/ || key =~ /\ADD_INTERNAL_RUBY_INJECTOR/
     end
     ENV.delete('RUBYGEMS_GEMDEPS')
     ENV.delete('RUBYOPT')
+    # Qualify selection on prerelease images too, independently of support policy.
+    ENV['DD_INTERNAL_RUBY_INJECTOR_FORCE'] = 'ruby.version'
     Dir.mktmpdir('bundle-selection-') do |dir|
       package = File.join(dir, 'package')
       home = File.join(package, 'ruby', RbConfig::CONFIG['ruby_version'])
@@ -73,6 +76,8 @@ module BundleSelectionTest
       assert('could not prepare fixture lockfile') { $?.success? }
       Dir.chdir(app) { yield app }
     end
+  ensure
+    ENV['DD_INTERNAL_RUBY_INJECTOR_FORCE'] = force
   end
 
   def self.refuse(directory, reason)
@@ -95,6 +100,7 @@ module BundleSelectionTest
 
     # All applicable guard reasons remain visible; the state guard is not an
     # early return that shadows runtime, bundle, or filesystem observations.
+    context[:inject][:ruby][:force].delete('ruby.version')
     context[:ruby][:version] = '2.5.0'
     context[:bundler][:locked] = false
     context[:fs][:writable] = false
@@ -327,6 +333,7 @@ module BundleSelectionTest
         end
         assert('no-op context bypassed live selection refusal') { error && error.message.include?('cannot be replaced') }
         assert('refused direct call mutated no-op state') { state(dir) == before }
+        context[:inject][:ruby][:force].delete('ruby.version')
         context[:ruby][:version] = '2.5.0'
         assert('no-op bypassed an existing runtime guard') do
           Array(Guard.call(context)).any? { |guard| guard[:reason] == 'runtime.version' }

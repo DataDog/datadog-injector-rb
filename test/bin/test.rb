@@ -49,6 +49,22 @@ INJECTION_DIR = File.expand_path(File.join(__dir__, '..', '..'))
 #       telemetry should include complete
 
 SUITE = [
+  { fixture: 'bundler' } => {
+    [{}, { env: 'PRELOAD_BUNDLER=true' }] => {
+      [
+        { engine: 'ruby', version: '2.6' },
+        { engine: 'ruby', version: '2.7' },
+        { engine: 'ruby', version: '3.0' },
+        { engine: 'ruby', version: '3.1' },
+        { engine: 'ruby', version: '3.4' },
+        { engine: 'ruby', version: '4.0' },
+      ] => [
+        'telemetry should include start',
+        'injection should abort',
+        'telemetry should not include error',
+      ],
+    },
+  },
   [
     { fixture: 'hot', bundle: 'unlocked' },
     { fixture: 'deployment', bundle: 'unlocked' },

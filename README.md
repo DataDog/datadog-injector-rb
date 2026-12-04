@@ -154,6 +154,30 @@ method fails: class `unknown`, no ancestors or backtrace, the message
 Non-exception causes are omitted, with truncation recorded. Nil and other
 string-convertible diagnostic messages are converted to plain strings.
 
+### Exception types
+
+Each `library_entrypoint.error` point also carries exactly one `error_type` tag,
+without changing its existing reason or result metadata:
+
+```text
+reason:bundler.inject.resolve
+error_type:Bundler::GemNotFound
+```
+
+The selection rule is:
+
+- Unwrap the single `InjectionError` wrapper added by our injector, selecting
+  its cause. Other exception wrappers keep their own type.
+- For an `IsolatedError`, use the captured original class name.
+- Otherwise, use the exception's class name without walking its causes.
+- Use `unknown` for missing exceptions or names outside an ASCII Ruby constant
+  path, including anonymous classes and module paths containing object addresses.
+
+For example, `reason:exc.fatal` can now be accompanied by
+`error_type:NoMethodError`. A third-party wrapper retains its own type.
+Messages and backtraces are not included in tags. Start, abort, and completion
+points do not carry `error_type`.
+
 ## License
 
 Copyright (c) Datadog, Inc. See `LICENSE` file.

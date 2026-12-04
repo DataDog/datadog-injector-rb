@@ -34,7 +34,7 @@ module BundleSelectionTest
     }
   end
 
-  def self.fixture
+  def self.fixture(load_parent = true)
     ENV.keys.each do |key|
       ENV.delete(key) if key =~ /\ABUNDLE(?:R)?_/ || key =~ /\ADD_INTERNAL_RUBY_INJECTOR/
     end
@@ -64,8 +64,11 @@ module BundleSelectionTest
 
       # Use the injector's activated Bundler root. Selection is tested here;
       # disagreements between site_ruby and installed roots have separate tests.
-      Injector::BUNDLER.send(:require!)
-      pid = fork { File.write(gemfile + '.lock', Bundler.definition.to_lock) }
+      Injector::BUNDLER.send(:require!) if load_parent
+      pid = fork do
+        Injector::BUNDLER.send(:require!)
+        File.write(gemfile + '.lock', Bundler.definition.to_lock)
+      end
       Process.wait(pid)
       assert('could not prepare fixture lockfile') { $?.success? }
       Dir.chdir(app) { yield app }
@@ -109,7 +112,8 @@ module BundleSelectionTest
     Bundler.load if load_runtime
     before = Context.boot
     assert('load-only was classified as activation') do
-      !before[:bundler_setup_marker] && !before[:bundler_rubygems_replaced] && !before[:bundler_spec_sources]
+      before[:bundler_state_known] && !before[:bundler_setup_marker] &&
+        !before[:bundler_rubygems_replaced] && !before[:bundler_spec_sources]
     end
     context = Context.eval
     assert('boot snapshot lost the selected original Gemfile') do
@@ -161,6 +165,32 @@ module BundleSelectionTest
     end
     Process.wait(pid)
     raise 'FAILED bundle selection: autoload snapshot' unless $?.success?
+
+    [:autoload, :version_only].each do |mode|
+      pid = fork do
+        fixture(false) do |dir|
+          Object.send(:remove_const, :Bundler) if Object.const_defined?(:Bundler)
+          if mode == :autoload
+            Object.autoload(:Bundler, 'bundler')
+          else
+            require 'bundler/version'
+          end
+          context = Context.eval
+          assert('preparation failed without full parent Bundler') { Injector.call(context) == [true, nil] }
+          if mode == :autoload
+            assert('handoff triggered parent autoload') { Object.autoload?(:Bundler) == 'bundler' }
+          else
+            assert('handoff loaded full parent Bundler') { !Bundler.respond_to?(:reset_paths!) }
+          end
+          require 'bundler/setup'
+          require 'selection_extra'
+          assert('later setup did not use the selected bundle') { Gem.loaded_specs.key?('selection_extra') }
+        end
+        puts "PASS bundle selection: handoff preserves #{mode}"
+      end
+      Process.wait(pid)
+      raise "FAILED bundle selection: handoff #{mode}" unless $?.success?
+    end
 
     cases = {
       'cached definition' => proc { |dir| select(dir, false) },
@@ -276,7 +306,7 @@ module BundleSelectionTest
         assert('no-op introduced new state guard policy') { Guard.call(context).nil? }
         events = []
         telemetry = TestModules.import('telemetry')
-        telemetry.define_singleton_method(:emit) { |points, options = {}| events << [points, options] }
+        telemetry.define_singleton_method(:emit) { |points, *options| events << [points, options.first] }
         Context.define_singleton_method(:eval) { context }
         # Main must use the same captured route as the guard, even if ENV
         # changes between observing that route and executing it.
@@ -305,14 +335,27 @@ module BundleSelectionTest
       'unexpected private state fails closed without mutation' => proc do |dir|
         Bundler.instance_variable_set(:@rubygems, Object.new)
         before = state(dir)
-        error = begin
-          Context.boot
-          nil
-        rescue TypeError => exception
-          exception
+        assert('unexpected integration state was treated as known') { !Context.boot[:bundler_state_known] }
+        assert('inspection changed state') { state(dir) == before }
+        refuse(dir, 'bundler.state')
+      end,
+      'unknown state does not change the legacy no-op route' => proc do |dir|
+        ENV['DD_INTERNAL_RUBY_INJECTOR'] = 'false'
+        ENV['DD_INTERNAL_RUBY_INJECTOR_PATCH'] = 'raw patch value'
+        Bundler.instance_variable_set(:@rubygems, Object.new)
+        events = []
+        telemetry = TestModules.import('telemetry')
+        telemetry.define_singleton_method(:emit) { |points, *options| events << [points, options.first] }
+        adapter = TestModules.import('bundler')
+        patched = false
+        adapter.define_singleton_method(:patch!) { patched = true }
+        before = state(dir)
+        TestModules.import('main')
+        assert('unknown state blocked existing re-entry patches') { patched }
+        assert('unknown no-op mutated application state') { state(dir) == before }
+        assert('unknown no-op changed its existing conclusion') do
+          events.size == 2 && events.last[0].first[:name] == 'library_entrypoint.complete'
         end
-        assert('unexpected integration state was treated as safe') { error }
-        assert('failed inspection changed state') { state(dir) == before }
       end,
       'boot snapshot remains raw across status probing' => proc do |dir|
         ENV['DD_INTERNAL_RUBY_INJECTOR'] = 'false'

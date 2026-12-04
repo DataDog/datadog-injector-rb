@@ -70,6 +70,8 @@ does not set it, and resets can clear it without undoing gem activation.
 Loaded specifications retaining Bundler source metadata are conservatively
 treated as ambiguous, including when resolution ran without setup. Ordinary
 `Bundler.load` without materialising specifications remains supported.
+An unrecognised private-state representation refuses attempted selection; it
+does not turn the legacy no-op route into an error.
 
 The `selection_required` context field describes whether the existing main
 route will attempt preparation. It does not authorise replacement or prove

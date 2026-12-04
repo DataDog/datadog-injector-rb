@@ -100,8 +100,33 @@ module InjectionFailuresTest
 
       context[:fs][:target] = File.join(path, 'missing-directory')
       TestModules.assert_equal([nil, 'fs.write'], Injector.call(context))
+
+      # A writable application directory does not make an existing output writable.
+      context[:fs][:target] = path
+      generated = File.join(path, 'datadog.gemfile')
+      File.unlink(generated)
+      Dir.mkdir(generated)
+      parent = Process.pid
+      marker = File.join(path, 'child-at-exit')
+      at_exit do
+        File.open(marker, 'a') { |f| f.puts(Process.pid) } unless Process.pid == parent
+      end
+      descriptors = Dir['/proc/self/fd/*'].length if File.directory?('/proc/self/fd')
+
+      3.times do
+        TestModules.assert_equal([nil, 'fs.write'], Injector.call(context).take(2))
+        TestModules.assert_equal('false', ENV['DD_INTERNAL_RUBY_INJECTOR'])
+        TestModules.assert_equal(false, File.exist?(marker))
+        TestModules.assert_equal(descriptors, Dir['/proc/self/fd/*'].length) if descriptors
+        begin
+          child = Process.waitpid(-1, Process::WNOHANG)
+          raise "Isolated child was not reaped: #{child.inspect}"
+        rescue Errno::ECHILD
+          # No child, live or zombie, remains after a completed isolated call.
+        end
+      end
     end
-    puts 'Injection failures: existing reasons and copy failures survive isolation'
+    puts 'Injection failures: reasons preserved; copy failures reap children without fd leaks or at_exit'
   ensure
     previous ? ENV['DD_INTERNAL_RUBY_INJECTOR'] = previous : ENV.delete('DD_INTERNAL_RUBY_INJECTOR')
   end

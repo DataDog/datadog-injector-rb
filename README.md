@@ -56,6 +56,31 @@ ruby your_application.rb
 bundle exec ruby your_application.rb
 ```
 
+## Bundle selection
+
+Boot context is captured before probing Bundler. It records loaded Bundler
+state and the inherited injector, patch, and Gemfile strings without triggering
+autoload or interpreting those strings as a valid inherited bundle.
+Callers that restore an inherited environment first can capture `Context.boot`
+at entry and pass it to `Context.eval(boot)` without recapturing those facts.
+
+Preparing a new bundle is refused when Bundler has already restricted
+RubyGems. A cleared `@setup` marker does not establish safety: grouped setup
+does not set it, and resets can clear it without undoing gem activation.
+Loaded specifications retaining Bundler source metadata are conservatively
+treated as ambiguous, including when resolution ran without setup. Ordinary
+`Bundler.load` without materialising specifications remains supported.
+
+The `selection_required` context field describes whether the existing main
+route will attempt preparation. It does not authorise replacement or prove
+reuse. The mutation boundary checks live state independently. Once the
+generated on-disk Gemfile is selected, stale Bundler path and definition caches
+are invalidated before setup proceeds.
+
+These checks depend on Bundler's private state and are qualified by the real
+Bundler tests in `test/unit/bundle_selection.rb`, not by a complete history
+of calls made before the injector loaded.
+
 ## Project Structure
 
 - `/src`: Contains the main injector code

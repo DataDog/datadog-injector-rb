@@ -130,6 +130,24 @@ module TypeCheck
       ":path => 123, 'path.system' => path.system_path",
       'Ruby::ArgumentTypeMismatch'
     ),
+    Mutation.new(
+      'non-string inherited boot state', 'src/mod/context.rb',
+      ":injector => ENV['DD_INTERNAL_RUBY_INJECTOR'],",
+      ':injector => 123,',
+      'Ruby::MethodBodyTypeMismatch'
+    ),
+    Mutation.new(
+      'invalid imported boot-state use', 'tools/typing/contracts.rb',
+      'marker = boot[:bundler_setup_marker]',
+      'marker = boot[:bundler_setup_marker].upcase',
+      'Ruby::NoMethod'
+    ),
+    Mutation.new(
+      'invalid guard context', 'tools/typing/contracts.rb',
+      'guard.call(context.eval)',
+      'guard.call(boot)',
+      'Ruby::ArgumentTypeMismatch'
+    ),
   ].freeze
 
   def self.check(directory)

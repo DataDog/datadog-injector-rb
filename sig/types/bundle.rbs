@@ -1,0 +1,29 @@
+type bundle_boot_context = {
+  bundler_loaded: bool,
+  bundler_setup_marker: bool,
+  bundler_rubygems_replaced: bool,
+  bundler_spec_sources: bool,
+  inherited: {
+    injector: String?,
+    patch: String?,
+    gemfile: String?
+  }
+}
+
+type injection_context = {
+  boot: bundle_boot_context,
+  inject: {
+    preload: Hash[Symbol, untyped],
+    ruby: {
+      package: untyped,
+      force: Hash[String, bool],
+      resolution: :local | :remote,
+      selection_required: bool
+    }
+  },
+  ruby: untyped,
+  process: untyped,
+  fs: untyped,
+  runtime: untyped,
+  bundler: untyped
+}

@@ -132,6 +132,9 @@ This project optionally uses Nix for simple development environment management. 
 1. [Install Nix](https://nixos.org/download/) if you haven't already
 2. Run `nix develop` (or its older incantation `nix-shell`)
 
+The [RBS/Steep pilot](tools/typing/README.md) checks exception reporting and
+snapshot contracts with development-only dependencies.
+
 ### Exceptions across process isolation
 
 `context.isolate` transports successful values and failures in separate result

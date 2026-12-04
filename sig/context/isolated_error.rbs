@@ -1,0 +1,18 @@
+class IsolatedError < StandardError
+  MAX_CHAIN_LENGTH: Integer
+
+  @original_class: String
+  @original_ancestors: Array[String]
+  @original_message: String
+  @causes: Array[exception_snapshot]
+  @causes_truncated: bool
+
+  attr_reader original_class: String
+  attr_reader original_ancestors: Array[String]
+  attr_reader original_message: String
+  attr_reader causes: Array[exception_snapshot]
+  attr_reader causes_truncated: bool
+
+  def self.capture: (Exception exception) -> exception_data
+  def initialize: (exception_data data) -> void
+end

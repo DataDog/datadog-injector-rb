@@ -969,8 +969,15 @@ rescue StandardError
 end
 
 example 'gem nokogiri should have binary resolutions' do |context|
-  lockfile = File.join(context.path, 'datadog.gemfile.lock')
-  File.readlines(lockfile).grep(/^\s{4}nokogiri/).all?(%r{\(.*-.*\)}) rescue nil
+  native = /^ {4}nokogiri \([^)\n]+-[^)\n]+\)$/
+  app = File.readlines(File.join(context.path, 'Gemfile.lock')).map(&:chomp).grep(native)
+  injected = File.readlines(File.join(context.path, 'datadog.gemfile.lock')).map(&:chomp).grep(native)
+
+  # Bundler 4.1 also locks the ruby fallback. Native variants must survive,
+  # but the fallback is not evidence of a source-only resolution.
+  !app.empty? && (app - injected).empty?
+rescue StandardError
+  nil
 end
 
 example 'new gemfile should exist' do |context|
@@ -1049,10 +1056,19 @@ def with_toolchain(*args)
   ['sh', '-c', 'if [ -f /opt/rh/devtoolset-10/enable ]; then . /opt/rh/devtoolset-10/enable; fi; exec "$@"', 'sh', *args]
 end
 
+def package_root(group)
+  runtime = RUNTIMES.fetch(group[:engine]).fetch(group[:version])
+  File.join(runtime.fetch(:packages, "#{INJECTION_DIR}/test/packages"), group[:injector] || 'datadog')
+end
+
 def run(*args, engine: nil, version: nil, arch: nil, title: nil, network: true, isolated: false)
   env = args.first.is_a?(Hash) ? args.shift : {}
 
   runtime = RUNTIMES[engine][version] if engine && version
+  env = runtime.fetch(:env, {}).merge(env) if runtime
+  if runtime && runtime[:rubyopt]
+    env['RUBYOPT'] = [env['RUBYOPT'], runtime[:rubyopt]].compact.join(' ')
+  end
 
   cmd = []
 
@@ -1096,9 +1112,7 @@ def run(*args, engine: nil, version: nil, arch: nil, title: nil, network: true, 
 
     cmd += %W[ --env DD_INTERNAL_RUBY_INJECTOR_LOG_LEVEL ]
 
-    cmd += %W[
-      ghcr.io/datadog/images-rb/engines/#{engine}:#{tag}
-    ]
+    cmd << runtime.fetch(:image, "ghcr.io/datadog/images-rb/engines/#{engine}:#{tag}")
   end
 
   cmd += args
@@ -1186,7 +1200,7 @@ class Context
   end
 end
 
-def main(argv)
+def main(argv, fixtures: nil)
   keep = false
   filter = []
 
@@ -1216,6 +1230,7 @@ def main(argv)
   # TODO: matrix should be NOOP-explorable from the command line
 
   rows = matrix.uniq
+  rows = rows.select { |row| fixtures.include?(row[:fixture]) } if fixtures
 
   filter.each do |f|
     rows = rows.select { |e| f.split(',').map { |f| k, v = f.split(':'); e[k.to_sym] == (%w[true false nil].include?(v) ? eval(v) : v) }.reduce(:&) }
@@ -1247,7 +1262,7 @@ def main(argv)
 
       if packaged
         # TODO: reorganise package tree to remove `+0`
-        package_basepath = "#{INJECTION_DIR}/test/packages/#{group[:injector]}"
+        package_basepath = package_root(group)
         package_gem_home = "#{package_basepath}/ruby/#{group[:version]}.0" + (group[:version] == '3.5' ? '+0' : '')
 
         env = { 'BUNDLE_GEMFILE' => "#{package_gem_home}/Gemfile", 'GEM_HOME' => package_gem_home, 'BUNDLE_PATH' => package_basepath, 'BUNDLE_APP_CONFIG' => '/nowhere' }
@@ -1304,7 +1319,7 @@ def main(argv)
           env['DD_INTERNAL_RUBY_INJECTOR'] = 'false' unless group[:inject]
 
           # HACK: default to 'datadog' package for stored metadata (version) to be picked up
-          env['DD_INTERNAL_RUBY_INJECTOR_BASEPATH'] = "#{INJECTION_DIR}/test/packages/#{group[:injector] || 'datadog'}"
+          env['DD_INTERNAL_RUBY_INJECTOR_BASEPATH'] = package_root(group)
 
           # test with local resolution by default
           env['DD_INTERNAL_RUBY_INJECTOR_RESOLUTION'] = 'remote' if group[:resolution] == :remote

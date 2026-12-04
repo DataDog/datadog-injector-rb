@@ -4,6 +4,16 @@ class << self
   def call(status)
     result = []
 
+    if status[:inject][:ruby][:selection_required]
+      boot = status[:boot]
+      if boot[:bundler_setup_marker] || boot[:bundler_rubygems_replaced]
+        result << { :name => 'bundler.setup', :reason => 'bundler.active' }
+      end
+      if boot[:bundler_spec_sources]
+        result << { :name => 'bundler.specs', :reason => 'bundler.state' }
+      end
+    end
+
     if !status[:inject][:ruby][:force]['ruby.version'] && lower(status[:ruby][:version], 2, 4)
       result << { :name => 'ruby.version', :reason => 'runtime.parser', :value => status[:ruby][:version] }
     end

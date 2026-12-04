@@ -91,6 +91,48 @@ class IsolatedError < StandardError
 end
 
 class << self
+  def boot
+    loaded = Object.const_defined?(:Bundler) && !Object.autoload?(:Bundler)
+    marker = false
+    replaced = false
+    sources = false
+
+    if loaded
+      bundler = Object.const_get(:Bundler)
+      raise TypeError, 'Unexpected Bundler constant' unless Module === bundler
+
+      marker = !!bundler.instance_variable_get(:@setup)
+      if integration = bundler.instance_variable_get(:@rubygems)
+        changes = integration.instance_variable_get(:@replaced_methods)
+        raise TypeError, 'Unknown Bundler RubyGems state' unless Hash === changes
+        replaced = !changes.empty?
+      end
+
+      if bundler.const_defined?(:Source) && !bundler.autoload?(:Source)
+        source = bundler.const_get(:Source)
+        raise TypeError, 'Unexpected Bundler source type' unless Module === source
+        # reset! removes Bundler's marker and replacement ledger, but leaves
+        # loaded specifications behind. Resolution alone can leave this mark
+        # too, so it means ambiguous state, not completed setup.
+        sources = Gem.loaded_specs.values.any? do |spec|
+          source === spec.instance_variable_get(:@source)
+        end
+      end
+    end
+
+    {
+      :bundler_loaded => !!loaded,
+      :bundler_setup_marker => marker,
+      :bundler_rubygems_replaced => replaced,
+      :bundler_spec_sources => sources,
+      :inherited => {
+        :injector => ENV['DD_INTERNAL_RUBY_INJECTOR'],
+        :patch => ENV['DD_INTERNAL_RUBY_INJECTOR_PATCH'],
+        :gemfile => ENV['BUNDLE_GEMFILE'],
+      },
+    }
+  end
+
   def isolate(&block)
     # HACK: until context[:bundler] evaluation can be figured out for JRuby
     return block.call unless Process.respond_to?(:fork)
@@ -171,7 +213,7 @@ class << self
   end
   private :fs
 
-  def eval
+  def eval(boot_status = boot)
     bundler = isolate { BUNDLER.status }
     # @type var force: Hash[String, bool]
     force = {}
@@ -179,12 +221,16 @@ class << self
     preload = {} #: Hash[Symbol, untyped]
 
     {
+      :boot => boot_status,
       :inject => {
         :preload => preload,
         :ruby => {
           :package => package,
           :force => force,
           :resolution => ENV['DD_INTERNAL_RUBY_INJECTOR_RESOLUTION'] == 'remote' ? :remote : :local,
+          # This describes the existing main route, not a valid inherited
+          # bundle. Suppression never authorises a later selection call.
+          :selection_required => boot_status[:inherited][:injector] != 'false',
         },
       },
       :ruby => {

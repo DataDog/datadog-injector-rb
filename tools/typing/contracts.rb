@@ -12,3 +12,15 @@ without_value = [
 report = import 'report'
 report.aborted(with_value)
 report.aborted(without_value)
+
+context = import 'context'
+boot = context.boot #: bundle_boot_context
+marker = boot[:bundler_setup_marker] #: bool
+inherited = boot[:inherited][:injector] #: String?
+captured = context.eval[:boot] #: bundle_boot_context
+carried = context.eval(boot)[:boot] #: bundle_boot_context
+required = context.eval[:inject][:ruby][:selection_required] #: bool
+guard = import 'guard'
+if failures = guard.call(context.eval)
+  report.aborted(failures)
+end

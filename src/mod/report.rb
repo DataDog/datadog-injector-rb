@@ -34,6 +34,7 @@ class << self
     when 'bundler.unlocked'              then 'incompatible_component'
     when 'bundler.vendored'              then 'incompatible_environment'
     when 'bundler.version.simulated'     then 'incompatible_environment'
+    when 'bundler.gemdeps'               then 'incompatible_environment'
 
     # error reasons
     when 'bundler.inject'                then 'incompatible_dependency'
@@ -75,6 +76,8 @@ class << self
       'The Ruby process has no dependency lock (no Gemfile.lock found)'
     when 'bundler.vendored'
       'Bundler is configured to ignore gems out of the vendored path'
+    when 'bundler.gemdeps'
+      'Bundler and RubyGems select different dependency files'
     when 'fs.readonly'
       'The Gemfile directory is read-only'
 
@@ -97,6 +100,10 @@ class << self
 
   def cached
     { :result => 'success', :result_reason => 'Successfully reused previous datadog injection', :result_class => 'success_cached' }
+  end
+
+  def unbundled
+    { :result => 'skip', :result_reason => 'Explicitly unbundled child', :result_class => 'unbundled' }
   end
 
   def errored(err)

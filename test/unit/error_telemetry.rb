@@ -12,18 +12,21 @@ module ErrorTelemetryTest
     attr_accessor :stage, :events
   end
 
-  def Context.eval
+  def Context.eval(boot_status = boot)
     isolate { raise Errno::EACCES, 'private context details' } if ErrorTelemetryTest.stage == :context
-    { :inject => { :ruby => { :selection_required => true } } }
+    {
+      :inject => { :ruby => { :selection_required => true } },
+      :bundler => { :configuration => nil },
+    }
   end
 
   def Guard.call(context)
     raise NoMethodError, 'unexpected guard failure' if ErrorTelemetryTest.stage == :guard
-    return [{ :reason => 'bundler.unbundled' }] if ErrorTelemetryTest.stage == :abort
+    return [{ :name => 'bundler.bundled', :reason => 'bundler.unbundled' }] if ErrorTelemetryTest.stage == :abort
     nil
   end
 
-  def Injector.call(context)
+  def Injector.call(context, cached_payload = nil)
     raise Errno::ENOENT, 'private injection details' if ErrorTelemetryTest.stage == :injector
     return [true, nil] if ErrorTelemetryTest.stage == :complete
     [nil, 'bundler.inject.resolve', 'Bundler::GemNotFound']

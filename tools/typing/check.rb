@@ -148,6 +148,24 @@ module TypeCheck
       'guard.call(boot)',
       'Ruby::ArgumentTypeMismatch'
     ),
+    Mutation.new(
+      'invalid cache descriptor argument', 'tools/typing/contracts.rb',
+      'memfd.read(nil)',
+      'memfd.read(123)',
+      'Ruby::ArgumentTypeMismatch'
+    ),
+    Mutation.new(
+      'invalid resolution cache marker', 'src/mod/injector.rb',
+      '[nil, nil, nil, nil, nil, code, message, cause, type, false, nil]',
+      '[nil, nil, nil, nil, nil, code, message, cause, type, "false", nil]',
+      'Ruby::MethodBodyTypeMismatch'
+    ),
+    Mutation.new(
+      'non-string virtual evaluation', 'tools/typing/contracts.rb',
+      ":evaluation => '',",
+      ':evaluation => 123,',
+      'Ruby::FalseAssertion'
+    ),
   ].freeze
 
   def self.check(directory)

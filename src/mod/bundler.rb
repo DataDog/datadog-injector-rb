@@ -1,110 +1,372 @@
 # ruby-version-min: 1.8.7
 
+MEMFD = import 'memfd'
+ENV_PREFIX = 'DD_INTERNAL_RUBY_INJECTOR_'
+
 class << self
   def status
     require!
 
     {
-      :rubygems                => Gem::VERSION,
-      :gem_path                => Gem.path,
-      :version                 => Bundler::VERSION,
-      :simulate_version        => Bundler.settings[:simulate_version],
-      :gemfile                 => (Bundler.default_gemfile rescue nil),
-      :lockfile                => (Bundler.default_lockfile rescue nil),
-      :bundled                 => Bundler::SharedHelpers.in_bundle?,
-      :locked                  => (Bundler.default_lockfile.exist? rescue nil),
-      :frozen                  => Bundler.frozen_bundle?,
-      :deployment              => Bundler.settings[:deployment],
-      :root                    => (Bundler.root rescue nil),
-      :bundle_path             => (Bundler.bundle_path rescue nil),
-      :use_system_gems         => (Bundler.settings.path.use_system_gems? rescue nil),
-      :home                    => (Bundler.home rescue nil),
-      :install_path            => (Bundler.install_path rescue nil),
-      :app_config_path         => (Bundler.app_config_path rescue nil),
+      :rubygems => Gem::VERSION,
+      :gem_path => Gem.path,
+      :version => Bundler::VERSION,
+      :simulate_version => Bundler.settings[:simulate_version],
+      :gemfile => (Bundler.default_gemfile rescue nil),
+      :gemdeps => gemdeps_path,
+      :lockfile => (Bundler.default_lockfile rescue nil),
+      :bundled => Bundler::SharedHelpers.in_bundle?,
+      :locked => (Bundler.default_lockfile.exist? rescue nil),
+      :frozen => Bundler.frozen_bundle?,
+      :deployment => Bundler.settings[:deployment],
+      :root => (Bundler.root rescue nil),
+      :bundle_path => (Bundler.bundle_path rescue nil),
+      :use_system_gems => Bundler.settings.path.use_system_gems?,
+      :home => (Bundler.home rescue nil),
+      :install_path => (Bundler.install_path rescue nil),
+      :app_config_path => (Bundler.app_config_path rescue nil),
+      :configuration => ((Bundler.settings.all - %w[gemfile lockfile bin_path]).sort.map { |key| [key, Bundler.settings[key]] } rescue nil),
       :settings => {
-        :gem_home                => ENV['GEM_HOME'],
-        :gem_path                => ENV['GEM_PATH'],
-        :gemfile                 => Bundler.settings[:gemfile],
-        :deployment              => Bundler.settings[:deployment],
-        :frozen                  => Bundler.settings[:frozen],
-        :path                    => Bundler.settings[:path],
-        :app_config              => Bundler.settings[:app_config],
-        :force_ruby_platform     => Bundler.settings[:force_ruby_platform],
+        :gem_home => ENV['GEM_HOME'],
+        :gem_path => ENV['GEM_PATH'],
+        :gemfile => Bundler.settings[:gemfile],
+        :deployment => Bundler.settings[:deployment],
+        :frozen => Bundler.settings[:frozen],
+        :path => Bundler.settings[:path],
+        :app_config => Bundler.settings[:app_config],
+        :force_ruby_platform => Bundler.settings[:force_ruby_platform],
       },
     }
   end
 
-  def patch!
+  def fingerprint(context, evaluation = nil)
+    package = context[:inject][:ruby][:package]
+    bundler = context[:bundler]
+    raise 'Bundler configuration unavailable for caching' unless bundler[:configuration]
+    # Comparison only: never Marshal.load bytes received from a descriptor.
+    Marshal.dump([
+      context[:ruby].sort_by { |key, _| key.to_s },
+      bundler[:version], bundler[:rubygems], bundler[:configuration],
+      bundler[:bundle_path], bundler[:gem_path],
+      package.sort_by { |key, _| key.to_s },
+      MEMFD.file_content(package[:lockfile]), context[:inject][:ruby][:resolution],
+      evaluation,
+    ])
+  end
+
+  def evaluation(context)
+    import('context').isolate do
+      package_home = context[:inject][:ruby][:package][:gem_home]
+      require!
+      bundler_home = Gem.loaded_specs.fetch('bundler').base_dir
+      Gem.paths = { 'GEM_PATH' => "#{package_home}:#{context[:bundler][:bundle_path]}:#{bundler_home}:#{ENV['GEM_PATH']}" }
+      with_resolution_settings do
+        builder = Bundler::Dsl.new
+        builder.eval_gemfile(context[:bundler][:gemfile])
+        signature(builder, builder.to_definition(context[:bundler][:lockfile], {}))
+      end
+    end
+  end
+
+  def with_resolution_settings
+    # Preserve the unscoped root before relaxing deployment. Older validators
+    # interpret relative temporary paths against Dir.pwd, not Bundler.root.
+    path = Bundler.settings.path
+    root = path.explicit_path && File.expand_path(path.explicit_path, Bundler.root)
+    Bundler.settings.temporary(:deployment => false, :frozen => false,
+                               :path => root, 'path.system' => path.system_path) { yield }
+  end
+
+  def signature(builder, definition)
+    dependencies = builder.dependencies.map do |dependency|
+      [dependency.name, dependency.requirement.to_s, dependency.groups,
+       dependency.platforms, dependency.autorequire, dependency.should_include?]
+    end
+    specs = definition.specs.map do |spec|
+      # RubyGems can label the same filesystem bytes UTF-8 or binary after loading.
+      path = spec.full_gem_path.dup.force_encoding('BINARY')
+      [spec.name, spec.version.to_s, spec.platform.to_s, path, spec.source.to_s]
+    end.sort
+    Marshal.dump([dependencies, specs])
+  end
+
+  def activate(payload, context, cached = false)
     require!
+    raise 'Bundler is already set up; cannot safely replace its bundle' if Bundler.instance_variable_get(:@setup)
+    raise 'Bundler changed since resolution' unless Bundler::VERSION == context[:bundler][:version]
+    install!
 
-    # Patch Bundler::Settings to neutralize deployment and vendored mode
-    # restrictions so that Bundler doesn't complain about gemfile/lockfile
-    # changes made by the injector or restrict gem activation.
-    #
-    # Two things need patching:
-    #
-    # 1. Settings#[] — intercepted for :deployment and :path.
-    #
-    #    :deployment (BOOL_KEYS) is returned as false so Bundler doesn't
-    #    enforce frozen gemfile/lockfile checks at runtime.
-    #
-    #    :path (STRING_KEYS) is returned as nil so any direct readers
-    #    (e.g. Bundler.settings[:path]) see no explicit path configured.
-    #    However, Settings#[] alone is NOT sufficient for :path because
-    #    Settings#path (the method) reads from config hashes directly via
-    #    value_for(), bypassing #[]. That's why we also need (2).
-    #
-    # 2. Settings#path (the method) — overridden to return Path.new(nil, true).
-    #
-    #    Bundler.bundle_path is derived from settings.path via
-    #    Bundler.configured_bundle_path. The original Settings#path iterates
-    #    over config levels (temporary, local, env, global) using value_for()
-    #    to find the "path" setting, and falls back to "vendor/bundle" when
-    #    deployment mode is on:
-    #
-    #    - https://github.com/ruby/rubygems/blob/v3.6.2/bundler/lib/bundler/settings.rb#L252-L265
-    #
-    #    By returning Path.new(nil, true) (no explicit_path, system_path=true),
-    #    Path#use_system_gems? returns true, and Path#base_path falls through
-    #    to Bundler.rubygems.gem_dir (i.e. Gem.dir), which is governed by
-    #    GEM_HOME/GEM_PATH that we've already set up in injector.rb to include
-    #    both the package gem home and the app's bundle path.
-    mod = Module.new do
-      def [](name)
-        return false if name == :deployment
-        return nil if name == :path
+    @environment = {}
+    @applied = {}
+    begin
+      bundled = context[:bundler]
+      @vendored = !bundled[:use_system_gems]
+      package_home = context[:inject][:ruby][:package][:gem_home]
+      paths = [package_home]
+      paths << bundled[:bundle_path] if @vendored
+      # Executable wrappers rediscover Bundler even after its code is loaded.
+      paths << Gem.loaded_specs.fetch('bundler').base_dir
+      paths = (paths + bundled[:gem_path]).compact.uniq
+      set_environment('GEM_PATH', paths.join(File::PATH_SEPARATOR))
+      set_environment('GEM_HOME', bundled[:bundle_path]) if @vendored
+      Gem.paths = ENV
+      set_environment('BUNDLE_GEMFILE', payload[:gemfile_path])
 
-        super
-      end
-
-      def path
-        ::Bundler::Settings::Path.new(nil, true)
-      end
+      # RubyGems post-reset hooks can repopulate the old definition.
+      # Invalidate after those lookups, before publishing any virtual state.
+      Bundler.reset_paths!
+      @settings = Bundler.settings
+      @payload = Hash[payload.map { |key, value| [key, value.dup.freeze] }].freeze
+      @cached = cached
+      ENV[ENV_PREFIX + 'ORIGINAL_ENABLED'] = ENV[ENV_PREFIX.chop] ? 'v' + ENV[ENV_PREFIX.chop] : '-'
+      set_environment(ENV_PREFIX.chop, 'false')
+      ENV[ENV_PREFIX + 'BUNDLE'] = 'true'
+      ENV[ENV_PREFIX + 'MEMFD'] = MEMFD.fd && MEMFD.fd.to_s
+      ENV.delete(ENV_PREFIX + 'PATCH')
+    rescue Exception
+      deactivate!
+      raise
     end
+  end
 
-    ::Bundler::Settings.prepend mod
+  def active?
+    return false unless @payload
 
-    # Both `bundle exec` and Bundler.setup prepare the environment for child
-    # processes. Let Bundler save the original values for with_unbundled_env,
-    # but don't let RubyGems run setup before the child's injector can patch it.
-    mod = Module.new do
-      def set_bundle_environment
-        super.tap do
-          injector = %r{(?:\A|\s+)(-r\s*\S+/(?:injector|host_inject|auto_inject)(?:\.rb)?)(?=\s|\z)}.match(ENV['RUBYOPT'])
-          if injector
-            ENV.delete('BUNDLER_SETUP')
-            unless injector.pre_match.empty?
-              ENV['RUBYOPT'] = "#{injector[1]} #{injector.pre_match}#{injector.post_match}"
-            end
-          end
-        end
+    File.expand_path(Bundler::SharedHelpers.default_gemfile.to_s) == @payload[:gemfile_path] &&
+      File.expand_path(Bundler::SharedHelpers.default_lockfile.to_s) == @payload[:lockfile_path]
+  rescue StandardError
+    false
+  end
+
+  def session?
+    !!@payload
+  end
+
+  def cached?
+    !!@cached && active?
+  end
+
+  def restoration_pending?
+    %w[ORIGINAL_ENABLED ORIGINAL_GEM_HOME ORIGINAL_GEM_PATH].any? { |name| ENV.key?(ENV_PREFIX + name) }
+  end
+
+  def overrides?(settings)
+    settings.equal?(@settings) && active?
+  end
+
+  def current_settings(settings)
+    @settings = settings if active?
+  end
+
+  def vendored?
+    @vendored
+  end
+
+  def deactivate!
+    @payload = nil
+    @cached = nil
+    @settings = nil
+    MEMFD.close!
+    if @environment
+      # Setup exports this logical path for descendants independently of SSI.
+      @environment.delete('BUNDLE_GEMFILE') if defined?(Bundler) && Bundler.instance_variable_get(:@setup)
+      @environment.each do |key, value|
+        ENV[key] = value if ENV[key] == @applied[key]
       end
+      Gem.paths = ENV
     end
+    @environment = @applied = nil
+    %w[BUNDLE MEMFD PATCH ORIGINAL_ENABLED ORIGINAL_GEM_HOME APPLIED_GEM_HOME ORIGINAL_GEM_PATH APPLIED_GEM_PATH].each do |key|
+      ENV.delete(ENV_PREFIX + key)
+    end
+  end
 
-    ::Bundler::SharedHelpers.singleton_class.prepend mod
+  def restore_environment!
+    original = ENV.delete(ENV_PREFIX + 'ORIGINAL_ENABLED')
+    if original && ENV[ENV_PREFIX.chop] == 'false'
+      ENV[ENV_PREFIX.chop] = original == '-' ? nil : original[1..-1]
+    end
+    changed = false
+    %w[GEM_HOME GEM_PATH].each do |key|
+      original = ENV.delete(ENV_PREFIX + 'ORIGINAL_' + key)
+      applied = ENV.delete(ENV_PREFIX + 'APPLIED_' + key)
+      next unless original && applied && ENV[key] == applied
+
+      ENV[key] = original == '-' ? nil : original[1..-1]
+      changed = true
+    end
+    Gem.paths = ENV if changed && defined?(Gem)
+  end
+
+  def with_unbundled_environment
+    environment, applied = @environment, @applied
+    yield
+  ensure
+    # Bundler restores its pre-block ENV even if reset destroyed our session.
+    if environment && !session?
+      environment.each { |key, value| ENV[key] = value if ENV[key] == applied[key] }
+      deactivate!
+      Gem.paths = ENV
+    end
+  end
+
+  def virtual_file(file)
+    return unless active?
+
+    path = File.expand_path(file.to_s)
+    return @payload[:gemfile_content].dup if path == @payload[:gemfile_path]
+    return @payload[:lockfile_content].dup if path == @payload[:lockfile_path]
+  end
+
+  def definition_inputs(lockfile, gemfiles)
+    return unless active?
+    originals = [@payload[:gemfile_path], @payload[:lockfile_path]]
+    inputs = ([lockfile] + Array(gemfiles)).compact.map { |file| File.expand_path(file.to_s) }
+    originals unless (inputs & originals).empty?
+  end
+
+  def protected_file?(file, originals)
+    return false unless file
+    path = File.expand_path(file.to_s)
+    (originals && originals.include?(path)) ||
+      (active? && [@payload[:gemfile_path], @payload[:lockfile_path]].include?(path))
+  end
+
+  def prepare_child_environment!
+    return unless active?
+    rubyopt = ENV['RUBYOPT']
+    return unless rubyopt
+    match = rubyopt.match(%r{(?:\A|\s)(-r\s*\S*/(?:injector|host_inject|auto_inject)(?:\.rb)?)(?=\s|\z)})
+    return unless match
+
+    rest = rubyopt.sub(match[0], ' ').strip
+    ENV['RUBYOPT'] = rest.empty? ? match[1] : "#{match[1]} #{rest}"
+    ENV.delete('BUNDLER_SETUP')
   end
 
   private
+
+  def set_environment(key, value)
+    @environment[key] = ENV[key]
+    @applied[key] = value.to_s
+    if key == 'GEM_PATH' || key == 'GEM_HOME'
+      ENV[ENV_PREFIX + 'ORIGINAL_' + key] = ENV[key] ? 'v' + ENV[key] : '-'
+      ENV[ENV_PREFIX + 'APPLIED_' + key] = value.to_s
+    end
+    ENV[key] = value.to_s
+  end
+
+  def install!
+    return if @installed
+    require! 'bundler/cli'
+    require! 'bundler/cli/exec'
+    patcher = self
+
+    settings_patch = Module.new do
+      define_method(:[]) do |name|
+        if patcher.overrides?(self)
+          return false if name.to_s == 'frozen'
+          return false if name.to_s == 'deployment' && patcher.vendored?
+          return nil if name.to_s == 'path' && patcher.vendored?
+        end
+        super(name)
+      end
+      define_method(:path) do
+        if patcher.overrides?(self) && patcher.vendored?
+          ::Bundler::Settings::Path.new(nil, true)
+        else
+          super()
+        end
+      end
+    end
+    Bundler::Settings.prepend(settings_patch)
+
+    definition = Bundler::Definition
+    writer = definition.method_defined?(:write_lock) || definition.private_method_defined?(:write_lock) ? :write_lock : :lock
+    visibility = definition.private_method_defined?(writer) ? :private : :public
+    definition_patch = Module.new do
+      define_method(:initialize) do |*args|
+        # Keep protection with the definition even after the session is reset.
+        @datadog_virtual_inputs = patcher.definition_inputs(args[0], args[6])
+        super(*args)
+      end
+      define_method(writer) do |*args|
+        return if patcher.protected_file?(args[0], @datadog_virtual_inputs)
+        super(*args)
+      end
+      send(visibility, writer)
+    end
+    definition.prepend(definition_patch)
+
+    bundler_patch = Module.new do
+      define_method(:settings) do
+        settings = super()
+        patcher.current_settings(settings)
+        settings
+      end
+      define_method(:read_file) do |file|
+        patcher.virtual_file(file) || super(file)
+      end
+      define_method(:reset_paths!) do
+        patcher.deactivate! if patcher.session?
+        super()
+      end
+      define_method(:reset!) do
+        patcher.deactivate! if patcher.session?
+        super()
+      end
+      define_method(:reset_settings_and_root!) do
+        if patcher.session? && !patcher.active?
+          patcher.deactivate!
+          reset_paths!
+        end
+        super()
+      end
+      define_method(:unbundled_env) do
+        super().tap do |env|
+          env.delete(ENV_PREFIX + 'BUNDLE')
+          env.delete(ENV_PREFIX + 'MEMFD')
+          env.delete(ENV_PREFIX + 'PATCH')
+          env[ENV_PREFIX.chop] = 'false'
+          env[ENV_PREFIX + 'UNBUNDLED'] = 'true'
+          env.delete(ENV_PREFIX + 'ORIGINAL_ENABLED')
+          %w[ORIGINAL_GEM_HOME APPLIED_GEM_HOME ORIGINAL_GEM_PATH APPLIED_GEM_PATH].each { |key| env.delete(ENV_PREFIX + key) }
+        end
+      end
+      define_method(:with_unbundled_env) do |&block|
+        patcher.with_unbundled_environment { super(&block) }
+      end
+      if ::Bundler.respond_to?(:unbundle_env!)
+        define_method(:unbundle_env!) do
+          patcher.deactivate!
+          ENV[ENV_PREFIX.chop] = 'false'
+          ENV[ENV_PREFIX + 'UNBUNDLED'] = 'true'
+          super()
+        end
+      end
+    end
+    Bundler.singleton_class.prepend(bundler_patch)
+
+    environment_patch = Module.new do
+      define_method(:set_bundle_environment) do
+        result = super()
+        patcher.prepare_child_environment!
+        result
+      end
+    end
+    Bundler::SharedHelpers.singleton_class.prepend(environment_patch)
+    exec_patch = Module.new do
+      define_method(:kernel_exec) do |*args|
+        if patcher.active?
+          patcher.prepare_child_environment!
+          MEMFD.preserve_exec!(args)
+        end
+        super(*args)
+      end
+    end
+    Bundler::CLI::Exec.prepend(exec_patch)
+    @installed = true
+  end
 
   def bundler_launcher?
     paths = [$0]
@@ -126,6 +388,28 @@ class << self
     end
 
     paths.any? { |path| File.basename(path) =~ /\Abundler?(?:\d+(?:\.\d+)*)?\z/ }
+  end
+
+  def gemdeps_path
+    return if ENV['BUNDLE_GEMFILE'] && !ENV['BUNDLE_GEMFILE'].empty?
+    path = ENV['RUBYGEMS_GEMDEPS']
+    return if !path || path.empty?
+    path = discover_gemdeps if path == '-'
+    File.expand_path(path) if path && File.file?(path)
+  end
+
+  def discover_gemdeps
+    directory = File.expand_path(Dir.pwd)
+    names = defined?(Gem::GEM_DEP_FILES) ? Gem::GEM_DEP_FILES : %w[gem.deps.rb gems.rb Gemfile Isolate]
+    loop do
+      names.each do |name|
+        path = File.join(directory, name)
+        return path if File.file?(path)
+      end
+      parent = File.expand_path('..', directory)
+      return if parent == directory
+      directory = parent
+    end
   end
 
   def require!(feature = 'bundler')

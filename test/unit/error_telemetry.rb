@@ -7,14 +7,19 @@ module ErrorTelemetryTest
   Guard = TestModules.import('guard')
   Injector = TestModules.import('injector')
   Telemetry = TestModules.import('telemetry')
+  Intent = TestModules.import('intent')
 
   class << self
     attr_accessor :stage, :events
   end
 
-  def Context.eval
+  def Context.eval(boot = nil)
     isolate { raise Errno::EACCES, 'private context details' } if ErrorTelemetryTest.stage == :context
     { :inject => { :ruby => { :selection_required => true } } }
+  end
+
+  def Intent.defer
+    yield :requested, nil
   end
 
   def Guard.call(context)

@@ -31,8 +31,6 @@ module Patch
 
     class ResolutionError < InjectionError
     end
-    class OriginalResolutionError < ResolutionError
-    end
     class GemfileWriteError < InjectionError
     end
     class LockfileWriteError < InjectionError

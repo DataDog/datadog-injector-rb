@@ -1,6 +1,7 @@
 # RBS/Steep pilot
 
-This is a local pilot based on the exception-reporting stack. It checks the
+This is a local pilot based on the exception-reporting stack, rebased onto
+`d058cb6` (`lloeki/ssi-error-types`) on 4 December 2026. It checks the
 actual production files, without executing the injector, extracting methods,
 or maintaining a copied implementation:
 
@@ -28,6 +29,7 @@ nix develop -c env BUNDLE_GEMFILE=tools/typing/Gemfile \
 Omit `--regression` for a normal check. For editor integration, use the root
 `Steepfile` with the same bundle. A root `Gemfile` is deliberately not created.
 The lockfile pins Steep 2.1.0 and RBS 4.2.0; the tools require Ruby 3.3 or newer.
+These are the latest releases listed by RubyGems as of 4 December 2026.
 Shipped Ruby source still uses Ruby 1.8.7-compatible syntax.
 
 The prepared `Typecheck (pilot)` CI job runs once on Ruby 3.4, independently
@@ -69,7 +71,7 @@ unchecked:
 - Bundler dependency/specification/checksum objects and version-specific APIs.
 - The nested environment/context hash and the generic Marshal result protocol.
 - The runtime loader and the implementations of imported modules outside the
-  two targets, including the report classifier.
+  two targets, including exception-type selection and result metadata.
 
 Import signatures are trusted contracts, not verified links between runtime
 module instances. Core signatures describe the modern checker runtime, not
@@ -107,5 +109,5 @@ contracts explicit:
 - Parse forced guardrail names with a direct hash-building loop instead of
   the `tap`/`break` expression, whose return Steep cannot infer.
 
-The next useful extension would be checking the report classifier against
+The next useful extension would be checking the report module against
 the shared snapshot/tuple contracts, followed by a typed context record.

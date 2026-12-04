@@ -7,7 +7,7 @@ module InjectorScope
 
   def self.call: (untyped context) -> untyped
   def self.options_for: (untyped spec) -> Hash[String, bool | String]
-  def self.failure: (String stage, Exception exception) -> isolated_failure
+  def self.failure: (String reason, Exception exception) -> isolated_failure
   def self.original_exception: (Exception exception) -> Exception?
 end
 
@@ -29,7 +29,6 @@ module BUNDLER
 end
 
 module REPORT
-  def self.reason: (String, Exception) -> String
   def self.error_type: (Exception?) -> String
 end
 

@@ -13,10 +13,17 @@ CONTEXT: singleton(Imports::Context)
 BUNDLER: singleton(Imports::Bundler)
 REPORT: singleton(Imports::Report)
 
-# Bundler's version-dependent resolution and checksum APIs are outside this pilot.
+# The settings subset used by the injector is checked at the call boundary.
 module Bundler
+  type path_overrides = {
+    deployment: bool,
+    frozen: bool,
+    path: String?,
+    "path.system" => bool?
+  }
+
   VERSION: String
-  def self.settings: () -> untyped
+  def self.settings: () -> Settings
   def self.root: () -> Pathname
   def self.local_platform: () -> untyped
   def self.reset_paths!: () -> void
@@ -25,6 +32,17 @@ module Bundler
   class GemNotFound < StandardError
   end
 
+  class Settings
+    def path: () -> Path
+    def temporary: [A] (path_overrides) { () -> A } -> A
+
+    class Path
+      attr_reader explicit_path: String?
+      attr_reader system_path: bool?
+    end
+  end
+
+  # Version-dependent resolution and checksum objects remain trusted.
   class Dsl
     def eval_gemfile: (*untyped) -> untyped
     def to_definition: (*untyped) -> untyped

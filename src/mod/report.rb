@@ -1,4 +1,5 @@
 # ruby-version-min: 1.8.7
+# @type self: singleton(Imports::Report)
 
 CONTEXT = import 'context'
 
@@ -82,7 +83,7 @@ class << self
   end
 
   def aborted(result)
-    reason_class = result.size == 1 ? class_of(result.first[:reason]) : 'multiple_reasons'
+    reason_class = result.size == 1 ? class_of(result.fetch(0)[:reason]) : 'multiple_reasons'
     reason_text = result.map { |r| text_for(r[:reason], r[:value]) }.compact.join(', ')
 
     { :result => 'abort', :result_reason => reason_text, :result_class => reason_class }

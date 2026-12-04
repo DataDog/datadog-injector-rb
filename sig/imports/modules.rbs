@@ -1,0 +1,79 @@
+# Canonical static module identities shared by importers and checked providers.
+module Imports
+  module Loader
+    def import: ("context") -> singleton(Context)
+              | ("report") -> singleton(Report)
+              | ("log") -> singleton(Log)
+              | ("process") -> singleton(Process)
+              | ("bundler") -> singleton(Bundler)
+              | ("ruby") -> singleton(Ruby)
+              | ("runtime") -> singleton(Runtime)
+  end
+
+  module Context
+    extend Loader
+
+    def self.isolate: () { () -> untyped } -> untyped
+    def self.package: () -> untyped
+    def self.eval: () -> untyped
+
+    class IsolatedError = ::IsolatedError
+  end
+
+  module Report
+    extend Loader
+
+    def self.error_type: (Exception?) -> String
+    def self.class_of: (String?) -> String?
+    def self.text_for: (String?, ?untyped) -> String?
+    def self.aborted: (Array[{ reason: String, ?value: untyped }]) -> result_report
+    def self.cached: () -> result_report
+    def self.errored: (String) -> result_report
+    def self.raised: (Exception) -> result_report
+    def self.completed: (untyped) -> result_report
+  end
+
+  # Unchecked providers remain explicit trusted boundaries.
+  module Log
+    extend Loader
+
+    def self.info: () { () -> String } -> untyped
+    def self.debug: () { () -> String } -> untyped
+  end
+
+  module Process
+    extend Loader
+
+    def self.child_eval: () { () -> untyped } -> untyped
+    def self.exe: () -> String?
+    def self.name: () -> String
+    def self.args: () -> Array[String]
+    def self.cmdline: () -> Array[String]?
+  end
+
+  module Bundler
+    extend Loader
+
+    def self.status: () -> untyped
+    def self.patch!: () -> void
+  end
+
+  module Ruby
+    extend Loader
+
+    def self.version: () -> String
+    def self.api_version: () -> String
+    def self.engine: () -> String
+    def self.engine_version: () -> String
+    def self.platform: () -> String
+    def self.prerelease?: () -> bool
+  end
+
+  module Runtime
+    extend Loader
+
+    def self.name: () -> String
+    def self.version: () -> String
+    def self.platform: () -> String
+  end
+end

@@ -1,4 +1,5 @@
 # ruby-version-min: 1.8.7
+# @type self: singleton(InjectorScope)
 
 LOG = import 'log'
 CONTEXT = import 'context'
@@ -185,9 +186,11 @@ module Patch
         raise "Package lockfile does not contain checksums"
       end
 
+      # @type var package_specs: Hash[String, untyped]
       package_specs = {}
       package_locked.specs.each { |spec| package_specs[spec.lock_name] = spec }
 
+      # @type var injected_names: Hash[String, bool]
       injected_names = {}
       @deps.each { |dependency| injected_names[dependency.name] = true }
 
@@ -394,6 +397,7 @@ class << self
   end
 
   def options_for(spec)
+    # @type var options: Hash[String, bool | String]
     options = {}
     options['force_ruby_platform'] = true if spec.platform == Gem::Platform::RUBY
     options['require'] = 'datadog/single_step_instrument' if spec.name == 'datadog'
@@ -403,7 +407,7 @@ class << self
   def failure(reason, exception)
     error = Err.new(reason, exception)
     type = REPORT.error_type(original_exception(exception))
-    [nil, *error.to_a] << type
+    [nil, error.code, error.message, error.cause, type]
   end
   private :failure
 

@@ -1,0 +1,43 @@
+class Err
+  @code: String
+  @message: String
+  @cause: String?
+
+  attr_reader code: String
+  attr_reader message: String
+  attr_reader cause: String?
+
+  def initialize: (String code, Exception e) -> void
+  def to_s: () -> String
+  def inspect: () -> String
+  def to_a: () -> error_details
+end
+
+module Patch
+  module Injector : ::Bundler::Injector
+    @deps: Array[untyped]
+    @definition: untyped
+    @options: Hash[Symbol, untyped]
+
+    def build_gem_lines: (bool conservative_versioning) -> String
+    def inject: (Pathname gemfile_path, Pathname lockfile_path, ?untyped package_locked, ?String? package_lockfile) -> Array[untyped]
+    def register_package_checksums: (untyped package_locked, String? package_lockfile) -> void
+
+    class InjectionError < StandardError
+      @cause: Exception?
+      attr_reader cause: Exception?
+      def initialize: (String message, ?Exception? cause) -> void
+    end
+
+    class ResolutionError < InjectionError
+    end
+    class GemfileWriteError < InjectionError
+    end
+    class LockfileWriteError < InjectionError
+    end
+    class GemfileEvalError < InjectionError
+    end
+    class GemfileInjectError < InjectionError
+    end
+  end
+end

@@ -1,0 +1,153 @@
+# ruby-version-min: 1.8.7
+
+require File.expand_path('../support/modules', File.dirname(__FILE__))
+
+module ContextIsolationTest
+  Context = TestModules.import('context')
+
+  def self.error(&block)
+    begin
+      Context.isolate(&block)
+    rescue Context::IsolatedError => e
+      return e
+    end
+    raise 'Expected an isolated exception'
+  end
+
+  def self.run
+    [nil, false, true, :error, [:error, { :exceptions => [] }], { :nested => ['value', 1] }].each do |value|
+      TestModules.assert_equal(value, Context.isolate { value })
+    end
+
+    unless Process.respond_to?(:fork)
+      original = RuntimeError.new('no fork')
+      caught = false
+      begin
+        Context.isolate { raise original }
+      rescue RuntimeError => e
+        raise 'Non-forking execution changed the exception' unless e.equal?(original)
+        caught = true
+      end
+      TestModules.assert_equal(true, caught)
+      puts 'Context isolation: non-forking behaviour passed'
+      return
+    end
+
+    boxed = error do
+      # Neither the original class, its superclass, nor its cause exists in the parent.
+      Object.const_set(:ChildOnlyErrors, Module.new)
+      ChildOnlyErrors.const_set(:Base, Class.new(StandardError) { attr_accessor :cause })
+      ChildOnlyErrors.const_set(:Failure, Class.new(ChildOnlyErrors::Base))
+      ChildOnlyErrors.const_set(:Text, Class.new(String))
+      cause = ChildOnlyErrors::Base.new('underlying failure')
+      cause.set_backtrace(['cause.rb:2'])
+      original = ChildOnlyErrors::Failure.new('original failure')
+      original.cause = cause
+      original.instance_variable_set(:@unmarshallable, proc {})
+      def original.message
+        text = ChildOnlyErrors::Text.new('original failure')
+        text.instance_variable_set(:@unmarshallable, proc {})
+        text
+      end
+      original.set_backtrace(['original.rb:1'])
+      raise original
+    end
+    TestModules.assert_equal(false, Object.const_defined?(:ChildOnlyErrors))
+    TestModules.assert_equal('ChildOnlyErrors::Failure', boxed.original_class)
+    TestModules.assert_equal(['ChildOnlyErrors::Failure', 'ChildOnlyErrors::Base'], boxed.original_ancestors.take(2))
+    TestModules.assert_equal('original failure', boxed.original_message)
+    TestModules.assert_equal('ChildOnlyErrors::Failure: original failure', boxed.message)
+    TestModules.assert_equal(['original.rb:1'], boxed.backtrace)
+    TestModules.assert_equal(1, boxed.causes.length)
+    TestModules.assert_equal('ChildOnlyErrors::Base', boxed.causes.first[:class_name])
+    TestModules.assert_equal('underlying failure', boxed.causes.first[:message])
+    TestModules.assert_equal(['cause.rb:2'], boxed.causes.first[:backtrace])
+    TestModules.assert_equal('ChildOnlyErrors::Base', boxed.causes.first[:ancestors].first)
+    TestModules.assert_equal(false, boxed.causes_truncated)
+    TestModules.assert_equal(nil, boxed.cause) if boxed.respond_to?(:cause)
+
+    [LoadError, SyntaxError].each do |type|
+      boxed = error { raise type, 'load failed' }
+      TestModules.assert_equal(type.name, boxed.original_class)
+      TestModules.assert_equal([], boxed.causes)
+    end
+
+    [nil, :symbol_message, 42].each do |message|
+      boxed = error do
+        type = Class.new(StandardError)
+        type.send(:define_method, :message) { message }
+        raise type, 'original'
+      end
+      TestModules.assert_equal(message.to_s, boxed.original_message)
+    end
+
+    boxed = error do
+      exception = StandardError.new('non-exception cause')
+      def exception.cause; 'not an exception'; end
+      raise exception
+    end
+    TestModules.assert_equal('StandardError', boxed.original_class)
+    TestModules.assert_equal([], boxed.causes)
+    TestModules.assert_equal(true, boxed.causes_truncated)
+
+    [:message, :backtrace, :cause, :respond_to?, :class, :name, :ancestors].each do |method|
+      block = proc do
+        Object.const_set(:ChildDiagnosticErrors, Module.new)
+        ChildDiagnosticErrors.const_set(:Failure, Class.new(StandardError))
+        ChildDiagnosticErrors.const_set(:CaptureFailure, Class.new(Exception))
+        type = ChildDiagnosticErrors::Failure
+        target = if [:name, :ancestors].include?(method)
+                   class << type; self; end
+                 else
+                   type
+                 end
+        target.send(:define_method, method) do |*args|
+          raise ChildDiagnosticErrors::CaptureFailure, 'diagnostic access failed'
+        end
+        if method == :backtrace
+          # Ruby 1.8 itself cannot raise an exception with a broken backtrace reader.
+          Context::IsolatedError.capture(type.new('original failure'))
+        else
+          raise type, 'original failure'
+        end
+      end
+      boxed = if method == :backtrace
+                Context::IsolatedError.new(Context.isolate(&block))
+              else
+                error(&block)
+              end
+      TestModules.assert_equal(false, Object.const_defined?(:ChildDiagnosticErrors))
+      TestModules.assert_equal('unknown', boxed.original_class)
+      TestModules.assert_equal([], boxed.original_ancestors)
+      TestModules.assert_equal('Exception diagnostics could not be captured', boxed.original_message)
+      TestModules.assert_equal([], boxed.causes)
+      TestModules.assert_equal(true, boxed.causes_truncated)
+      TestModules.assert_equal(nil, boxed.cause) if boxed.respond_to?(:cause)
+    end
+
+    boxed = error do
+      exception = StandardError.new('cycle')
+      def exception.cause; self; end
+      raise exception
+    end
+    TestModules.assert_equal([], boxed.causes)
+    TestModules.assert_equal(true, boxed.causes_truncated)
+
+    boxed = error do
+      type = Class.new(StandardError) { attr_accessor :cause }
+      exception = nil
+      (Context::IsolatedError::MAX_CHAIN_LENGTH + 1).times do
+        parent = type.new('nested')
+        parent.cause = exception
+        exception = parent
+      end
+      raise exception
+    end
+    TestModules.assert_equal(Context::IsolatedError::MAX_CHAIN_LENGTH - 1, boxed.causes.length)
+    TestModules.assert_equal(true, boxed.causes_truncated)
+
+    puts 'Context isolation: result envelopes, child-only exceptions, and bounded causes passed'
+  end
+end
+
+ContextIsolationTest.run

@@ -22,6 +22,7 @@ module ErrorTypesTest
     exception = ApplicationError.new('private application details')
     exception.cause = Errno::ENOENT.new('private path')
     TestModules.assert_equal('ErrorTypesTest::ApplicationError', Report.error_type(exception))
+    TestModules.assert_equal('exc.injector.missing_file', Report.reason('exc.injector', exception))
     TestModules.assert_equal('NoMethodError', Report.error_type(NoMethodError.new))
     TestModules.assert_equal('unknown', Report.error_type(nil))
     TestModules.assert_equal('unknown', Report.error_type(Class.new(StandardError).new))

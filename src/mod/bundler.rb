@@ -128,7 +128,7 @@ class << self
     paths.any? { |path| File.basename(path) =~ /\Abundler?(?:\d+(?:\.\d+)*)?\z/ }
   end
 
-  def require!
+  def require!(feature = 'bundler')
     # require rubygems first, otherwise there may be a per-file mixup between
     # bundler versions (observed: stdlib vs gem home)
     require 'rubygems'
@@ -152,9 +152,9 @@ class << self
     end
 
     if @bundler_require_path
-      require File.join(@bundler_require_path, 'bundler')
+      require File.join(@bundler_require_path, feature)
     else
-      require 'bundler'
+      require feature
     end
   end
 end

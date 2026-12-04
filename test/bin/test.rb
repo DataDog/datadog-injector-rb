@@ -526,12 +526,14 @@ SUITE = [
         'reported result type should be success',
       ],
     },
-    { fixture: 'vendored', inject: true, injector: 'datadog', packaged: true, engine: 'ruby', version: '3.4', script: 'nested.rb' } => {
-      [{ entrypoint: 'src/injector.rb' }, { entrypoint: 'test/bin/auto_inject' }] => {
-        [{}, { env: 'BUNDLE_DISABLE_EXEC_LOAD=true' }] => [
-          'telemetry should include complete',
-          'telemetry should not include error',
-        ],
+    { fixture: 'vendored', inject: true, injector: 'datadog', packaged: true, engine: 'ruby', script: 'nested.rb' } => {
+      [{ version: '2.7' }, { version: '3.4' }] => {
+        [{ entrypoint: 'src/injector.rb' }, { entrypoint: 'test/bin/auto_inject' }] => {
+          [{}, { command: 'load' }, { command: 'load', env: 'BUNDLE_DISABLE_EXEC_LOAD=true' }] => [
+            'telemetry should include complete',
+            'telemetry should not include error',
+          ],
+        },
       },
     },
     { fixture: 'partial', isolated: true, inject: true, injector: 'datadog', packaged: true } => {
@@ -1312,6 +1314,12 @@ def main(argv)
                               isolated: group[:isolated],
                               network: true,
                               title: 'install fixture with injection'
+                        elsif group[:command] == 'load'
+                          run env, 'bundle', 'exec', "./#{group.fetch(:script)}",
+                              engine: group[:engine], version: group[:version],
+                              isolated: group[:isolated],
+                              network: network,
+                              title: 'load fixture script'
                         elsif lock
                           run env, 'bundle', 'exec', 'ruby', group.fetch(:script, 'stub.rb'),
                               engine: group[:engine], version: group[:version],

@@ -19,6 +19,7 @@ module Patch
     end
 
     class ResolutionError < InjectionError; end
+    class OriginalResolutionError < ResolutionError; end
     class GemfileWriteError < InjectionError; end
     class LockfileWriteError < InjectionError; end
     class GemfileEvalError < InjectionError; end
@@ -70,7 +71,7 @@ module Patch
                       end
           app_spec_names = app_specs.map { |spec| spec.name }
         rescue StandardError => e
-          raise ResolutionError.new("Failed to resolve original gemfile", e)
+          raise OriginalResolutionError.new("Failed to resolve original gemfile", e)
         end
 
         @deps.reject! do |dependency|
@@ -295,8 +296,10 @@ class << self
         failure('bundler.inject.gemfile.eval', e)
       rescue Patch::Injector::GemfileInjectError => e
         failure('bundler.inject.gemfile.inject', e)
+      rescue Patch::Injector::OriginalResolutionError => e
+        failure('bundler.inject.resolve.original', e)
       rescue Patch::Injector::ResolutionError => e
-        failure('bundler.inject.resolve', e)
+        failure('bundler.inject.resolve.injected', e)
       rescue Patch::Injector::GemfileWriteError => e
         failure('bundler.inject.gemfile.write', e)
       rescue Patch::Injector::LockfileWriteError => e
@@ -304,7 +307,7 @@ class << self
       rescue Patch::Injector::InjectionError => e
         failure('bundler.inject', e)
       rescue StandardError => e
-        failure('bundler.inject.unknown', e)
+        failure('bundler.inject', e)
       end
     end
 
@@ -400,8 +403,8 @@ class << self
     options
   end
 
-  def failure(reason, exception)
-    error = Err.new(reason, exception)
+  def failure(stage, exception)
+    error = Err.new(REPORT.reason(stage, exception), exception)
     type = REPORT.error_type(original_exception(exception))
     [nil, *error.to_a] << type
   end

@@ -154,13 +154,48 @@ method fails: class `unknown`, no ancestors or backtrace, the message
 Non-exception causes are omitted, with truncation recorded. Nil and other
 string-convertible diagnostic messages are converted to plain strings.
 
+### Error reasons
+
+`library_entrypoint.error` reports a bounded `reason:<stage>.<kind>` tag.
+Classification matches exception ancestry by name, including the textual
+ancestry preserved by `IsolatedError`. The first recognised exception in the
+outer-to-inner cause chain determines the kind. No original exception classes
+are loaded, and messages, filenames, gem names, and arbitrary class names are
+never used as reason values.
+
+Stages:
+
+- `exc.context`, `exc.guard`, `exc.injector`: failures escaping the corresponding
+  top-level operation.
+- `fs.write`: copying the application Gemfile and lockfile.
+- `bundler.inject.gemfile.eval`, `bundler.inject.gemfile.inject`: evaluating the
+  original Gemfile or the injected declarations.
+- `bundler.inject.resolve.original`, `bundler.inject.resolve.injected`:
+  resolving the original application or the injected bundle.
+- `bundler.inject.gemfile.write`, `bundler.inject.lockfile.write`: writing the
+  generated bundle, including lockfile checksum registration.
+- `bundler.inject`: other failures inside Bundler injection.
+
+Kinds are `missing_gem`, `dependency_conflict`, `remote_source`,
+`invalid_gemspec`, `invalid_gemfile`, `permission_denied`, `read_only`,
+`missing_file`, `no_space`, `load_error`, `syntax_error`, and `unknown`.
+For example, `bundler.inject.resolve.injected.missing_gem` distinguishes an
+unavailable injected dependency from `bundler.inject.resolve.original.unknown`.
+Known failures are classified before the `unknown` fallback; the outer
+`StandardError` handlers still let application startup continue.
+
+These replace the old unsuffixed error reasons and `exc.fatal` for new
+reports. Consumers grouping exact values should include both old and new
+codes while versions coexist, or group by their stage prefixes. Result
+metadata supplies a matching class and generic description. Guardrail abort
+reasons are unchanged.
+
 ### Exception types
 
-Each `library_entrypoint.error` point also carries exactly one `error_type` tag,
-without changing its existing reason or result metadata:
+Each `library_entrypoint.error` point also carries exactly one `error_type` tag:
 
 ```text
-reason:bundler.inject.resolve
+reason:bundler.inject.resolve.injected.missing_gem
 error_type:Bundler::GemNotFound
 ```
 
@@ -173,10 +208,11 @@ The selection rule is:
 - Use `unknown` for missing exceptions or names outside an ASCII Ruby constant
   path, including anonymous classes and module paths containing object addresses.
 
-For example, `reason:exc.fatal` can now be accompanied by
-`error_type:NoMethodError`. A third-party wrapper retains its own type.
-Messages and backtraces are not included in tags. Start, abort, and completion
-points do not carry `error_type`.
+This preserves an unrecognised named exception such as `NoMethodError` even
+when the reason ends in `unknown`. A third-party wrapper retains its own type,
+even when a recognised cause supplies the reason category. Messages and
+backtraces are not included in tags. Start, abort, and completion points do not
+carry `error_type`.
 
 ## License
 

@@ -7,11 +7,13 @@ RUBY = import 'ruby'
 RUNTIME = import 'runtime'
 
 class IsolatedError < StandardError
+  # @dynamic original_class, original_ancestors, original_message, causes, causes_truncated
   MAX_CHAIN_LENGTH = 16
 
   attr_reader :original_class, :original_ancestors, :original_message, :causes, :causes_truncated
 
   def self.capture(exception)
+    # @type var exception: Exception?
     # @type var exceptions: Array[exception_snapshot]
     exceptions = []
     # @type var seen: Array[Exception]

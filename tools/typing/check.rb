@@ -7,6 +7,19 @@ require 'tmpdir'
 module TypeCheck
   ROOT = File.expand_path('../..', __dir__)
   Mutation = Struct.new(:name, :path, :before, :after, :diagnostic)
+  Result = Struct.new(:output, :status) do
+    def internal_error?
+      output.match?(/Unexpected error|\bFATAL\b/)
+    end
+
+    def success?
+      status.success? && !internal_error?
+    end
+
+    def exitstatus
+      internal_error? ? 1 : status.exitstatus || 1
+    end
+  end
 
   MUTATIONS = [
     Mutation.new(
@@ -27,15 +40,63 @@ module TypeCheck
       ':message => 123,',
       'Ruby::ArgumentTypeMismatch'
     ),
+    Mutation.new(
+      'unchecked optional cause traversal', 'src/mod/context.rb',
+      'while exception && exceptions.length < MAX_CHAIN_LENGTH',
+      'while exceptions.length < MAX_CHAIN_LENGTH',
+      ['Ruby::ArgumentTypeMismatch', 'Ruby::NoMethod', 'Ruby::NoMethod', 'Ruby::NoMethod']
+    ),
+    Mutation.new(
+      'unchecked optional wrapper cause', 'src/mod/injector.rb',
+      "    exception\n  end\n  private :original_exception",
+      "    exception.backtrace\n    exception\n  end\n  private :original_exception",
+      'Ruby::NoMethod'
+    ),
+    Mutation.new(
+      'invalid exception field assignment', 'src/mod/injector.rb',
+      '@message = e.message',
+      '@message = 42',
+      'Ruby::IncompatibleAssignment'
+    ),
+    Mutation.new(
+      'undeclared exception field', 'src/mod/injector.rb',
+      '@message = e.message',
+      '@mesage = e.message',
+      'Ruby::UnknownInstanceVariable'
+    ),
+    Mutation.new(
+      'missing declared class method', 'src/mod/injector.rb',
+      "  def to_s\n    @code\n  end",
+      '',
+      'Ruby::MethodDefinitionMissing'
+    ),
+    Mutation.new(
+      'wrong import assignment', 'src/mod/injector.rb',
+      "CONTEXT = import 'context'",
+      "CONTEXT = import 'log'",
+      'Ruby::IncompatibleAssignment'
+    ),
+    Mutation.new(
+      'unparseable checked source', 'src/mod/context.rb',
+      'MAX_CHAIN_LENGTH = 16',
+      'MAX_CHAIN_LENGTH = (',
+      'Ruby::SyntaxError'
+    ),
+    Mutation.new(
+      'internal checker failure', 'src/mod/context.rb',
+      'singleton(ContextScope)',
+      'singleton(MissingContextScope)',
+      :internal_error
+    ),
   ].freeze
 
   def self.check(directory)
     env = {
       'BUNDLE_GEMFILE' => File.join(ROOT, 'tools/typing/Gemfile'),
     }
-    Open3.capture2e(env, RbConfig.ruby, Gem.bin_path('steep', 'steep'),
+    Result.new(*Open3.capture2e(env, RbConfig.ruby, Gem.bin_path('steep', 'steep'),
       'check', '--no-daemon', '-j', '1', '--steepfile', File.join(directory, 'Steepfile'),
-      chdir: directory, binmode: true)
+      chdir: directory, binmode: true))
   end
 
   def self.regressions
@@ -51,14 +112,21 @@ module TypeCheck
         end
         File.binwrite(path, source.sub(mutation.before, mutation.after))
 
-        output, status = check(directory)
-        diagnostics = output.scan(/Diagnostic ID: (\S+)/).flatten
-        unless status.exitstatus == 1 && diagnostics == [mutation.diagnostic] && output.include?(mutation.path)
-          warn output
+        result = check(directory)
+        diagnostics = result.output.scan(/Diagnostic ID: (\S+)/).flatten
+        expected = if mutation.diagnostic == :internal_error
+                     result.internal_error? && !result.success?
+                   else
+                     !result.internal_error? && result.status.exitstatus == 1 &&
+                       diagnostics.sort == Array(mutation.diagnostic).sort &&
+                       result.output.include?(mutation.path)
+                   end
+        unless expected
+          warn result.output
           abort "Unexpected type-check result for #{mutation.name}"
         end
         puts "Rejected: #{mutation.name} (#{mutation.diagnostic})"
-        puts output.lines.grep(/\[error\]/)
+        puts result.output.lines.grep(/\[error\]|FATAL/)
       end
     end
   end
@@ -66,11 +134,11 @@ module TypeCheck
   def self.run(arguments)
     abort 'Usage: ruby tools/typing/check.rb [--regression]' unless [[], ['--regression']].include?(arguments)
 
-    output, status = check(ROOT)
-    puts output
-    exit(status.exitstatus || 1) unless status.success?
+    result = check(ROOT)
+    puts result.output
+    exit result.exitstatus unless result.success?
     regressions if arguments == ['--regression']
   end
 end
 
-TypeCheck.run(ARGV)
+TypeCheck.run(ARGV) if $PROGRAM_NAME == __FILE__

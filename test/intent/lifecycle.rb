@@ -77,13 +77,14 @@ module IntentTest
       failures = []
       count = 0
       check = lambda do |name, code, expected, extra = {}, options = {}|
+        root = options[:app] || app
         FileUtils.rm_f(env['INTENT_TELEMETRY'])
-        Dir[File.join(app, 'datadog.gemfile*')].each { |path| FileUtils.rm_f(path) }
+        Dir[File.join(root, 'datadog.gemfile*')].each { |path| FileUtils.rm_f(path) }
         File.write(lockfile, lock) unless options[:unlocked]
         FileUtils.rm_f(lockfile) if options[:unlocked]
         vars = env.merge(extra)
         vars['RUBYOPT'] = "-r#{SOURCE}" unless options[:manual]
-        cwd = options[:unbundled] ? dir : app
+        cwd = options[:unbundled] ? dir : root
         out, err, status = capture(vars, code, cwd)
         events = File.exist?(env['INTENT_TELEMETRY']) ?
           File.readlines(env['INTENT_TELEMETRY']).map { |line| JSON.parse(line) } : []
@@ -106,7 +107,7 @@ module IntentTest
           else
             assert("missing #{expected}: #{reasons.inspect}") { reasons.include?("reason:#{expected}") }
             assert('unexpected dependency activation') { !data['active'] }
-            assert('refusal prepared a bundle') { Dir[File.join(app, 'datadog.gemfile*')].empty? }
+            assert('refusal prepared a bundle') { Dir[File.join(root, 'datadog.gemfile*')].empty? }
           end
           puts "PASS intent: #{name}"
           count += 1
@@ -169,6 +170,58 @@ module IntentTest
         Process.wait(pid)
         exit $?.exitstatus
       RUBY
+
+      # Vendored and deployment bundles are where children of an injected
+      # process request setup again: the inherited patch puts the injector
+      # ahead of `-rbundler/setup`. Their application gem lives in the bundle
+      # path, so losing it from the generated Gemfile breaks the children.
+      vendored = File.join(dir, 'vendored')
+      gems = File.join(vendored, 'vendor/bundle/ruby', RbConfig::CONFIG['ruby_version'])
+      FileUtils.mkdir_p([File.join(gems, 'specifications'), File.join(gems, 'gems/intent_app-1.0.0/lib')])
+      File.write(File.join(gems, 'specifications/intent_app-1.0.0.gemspec'),
+        "Gem::Specification.new { |s| s.name='intent_app'; s.version='1.0.0'; s.summary='Lifecycle test'; s.authors=['Test'] }\n")
+      File.write(File.join(gems, 'gems/intent_app-1.0.0/lib/intent_app.rb'), '$intent_app = true')
+      File.write(File.join(vendored, 'Gemfile'), "source 'https://rubygems.org'\ngem 'intent_app'\n")
+      File.write(File.join(vendored, 'Gemfile.lock'),
+        "GEM\n  remote: https://rubygems.org/\n  specs:\n    intent_app (1.0.0)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  intent_app\n")
+      inheritance = <<~RUBY
+        require 'bundler/setup'
+        files = %w[datadog.gemfile datadog.gemfile.lock]
+        generated = files.map { |path| File.binread(path) }
+        # Children inherit the generated bundle and select again. Nothing may
+        # observe its files changed, let alone partly written.
+        changed = []
+        watching = true
+        watcher = Thread.new do
+          while watching
+            current = files.map { |path| File.binread(path) }
+            changed << current unless current == generated || changed.include?(current)
+          end
+        end
+        child = "require 'bundler/setup'; require 'intent_app'; require 'intent_extra'"
+        failed = Integer(ENV.fetch('INTENT_ROUNDS')).times.map do
+          pids = Integer(ENV.fetch('INTENT_CHILDREN')).times.map { spawn(RbConfig.ruby, '-e', child) }
+          pids.count { |pid| !Process.wait2(pid)[1].success? }
+        end
+        watching = false
+        watcher.join
+        unless failed.all?(&:zero?) && changed.empty?
+          partial = changed.count { |gemfile, _| !gemfile.include?('intent_app') }
+          abort "failed children per round: \#{failed.inspect}; " \\
+            "\#{changed.size} changed generated states, \#{partial} without the application gem"
+        end
+        require 'intent_app'
+        require 'intent_extra'
+        #{probe}
+      RUBY
+      { 'vendored' => { 'BUNDLE_PATH' => File.join(vendored, 'vendor/bundle') },
+        'deployment' => { 'BUNDLE_DEPLOYMENT' => 'true' } }.each do |mode, settings|
+        check.call("#{mode} children regenerate the bundle without changing it", inheritance, :active,
+          settings.merge('INTENT_CHILDREN' => '1', 'INTENT_ROUNDS' => '2'), :app => vendored, :processes => 3)
+        check.call("concurrent #{mode} children never observe a partial bundle", inheritance, :active,
+          settings.merge('INTENT_CHILDREN' => '8', 'INTENT_ROUNDS' => '3'), :app => vendored, :processes => 25)
+      end
+
       check.call('an inherited false marker cannot authorise setup replacement', <<~RUBY, 'bundler.active', {}, :manual => true)
         require 'bundler/setup'
         ENV['DD_INTERNAL_RUBY_INJECTOR'] = 'false'

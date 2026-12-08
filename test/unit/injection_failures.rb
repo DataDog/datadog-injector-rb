@@ -23,6 +23,7 @@ module Bundler
     def path; Path.new(nil, true); end
     def temporary(options); yield; end
     def read_file(path); File.read(path); end
+    def reset_paths!; end
   end
 
   class LockfileParser
@@ -116,14 +117,16 @@ module InjectionFailuresTest
         Bundler.failure = failure
         TestModules.assert_equal([nil, reason, type], Injector.call(context))
       end
+      # Failed preparations neither publish nor leave their private copies.
+      TestModules.assert_equal([], Dir[File.join(path, 'datadog.gemfile*')])
 
       context[:fs][:target] = File.join(path, 'missing-directory')
       TestModules.assert_equal([nil, 'fs.write', 'Errno::ENOENT'], Injector.call(context))
 
       # A writable application directory does not make an existing output writable.
+      Bundler.failure = nil
       context[:fs][:target] = path
       generated = File.join(path, 'datadog.gemfile')
-      File.unlink(generated)
       Dir.mkdir(generated)
       parent = Process.pid
       marker = File.join(path, 'child-at-exit')
@@ -134,6 +137,7 @@ module InjectionFailuresTest
 
       3.times do
         TestModules.assert_equal([nil, 'fs.write', 'Errno::EISDIR'], Injector.call(context))
+        TestModules.assert_equal([], Dir[File.join(path, 'datadog.gemfile*')] - [generated, "#{generated}.lock"])
         TestModules.assert_equal('false', ENV['DD_INTERNAL_RUBY_INJECTOR'])
         TestModules.assert_equal(false, File.exist?(marker))
         TestModules.assert_equal(descriptors, Dir['/proc/self/fd/*'].length) if descriptors
@@ -145,7 +149,7 @@ module InjectionFailuresTest
         end
       end
     end
-    puts 'Injection failures: reasons preserved; copy failures reap children without fd leaks or at_exit'
+    puts 'Injection failures: reasons preserved; write failures leave no copies and reap children without fd leaks or at_exit'
   ensure
     previous ? ENV['DD_INTERNAL_RUBY_INJECTOR'] = previous : ENV.delete('DD_INTERNAL_RUBY_INJECTOR')
   end

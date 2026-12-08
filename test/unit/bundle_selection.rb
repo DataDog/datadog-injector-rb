@@ -225,6 +225,33 @@ module BundleSelectionTest
           observed.include?(File.join(dir, 'Gemfile'))
         end
       end,
+      'inherited bundles regenerate from their recorded application files' => proc do |dir|
+        assert('bundle preparation did not succeed') { Injector.call(Context.eval) == [true, nil] }
+        files = lambda { %w[datadog.gemfile datadog.gemfile.lock].map { |name| [File.binread(name), File.stat(name).ino] } }
+        generated = files.call
+        pid = fork do
+          # A child inherits the generated bundle as its Gemfile and selects again.
+          assert('inherited selection did not succeed') { Injector.call(Context.eval) == [true, nil] }
+          assert('inherited selection replaced the generated bundle') { files.call == generated }
+        end
+        Process.wait(pid)
+        assert('inherited selection failed') { $?.success? }
+
+        # A record left by another application's injection does not apply here.
+        other = File.join(File.dirname(dir), 'other')
+        FileUtils.mkdir_p(other)
+        File.write(File.join(other, 'Gemfile'), "raise 'stale record evaluated'\n")
+        File.write(File.join(other, 'Gemfile.lock'), '')
+        ENV['DD_INTERNAL_RUBY_INJECTOR_APP_GEMFILE'] = File.join(other, 'Gemfile')
+        ENV['DD_INTERNAL_RUBY_INJECTOR_APP_LOCKFILE'] = File.join(other, 'Gemfile.lock')
+        ENV['BUNDLE_GEMFILE'] = File.join(dir, 'Gemfile')
+        assert('stale record redirected selection') { Injector.call(Context.eval) == [true, nil] }
+        assert('selection did not record its own sources') do
+          ENV['DD_INTERNAL_RUBY_INJECTOR_APP_GEMFILE'] == File.join(dir, 'Gemfile') &&
+            ENV['DD_INTERNAL_RUBY_INJECTOR_APP_LOCKFILE'] == File.join(dir, 'Gemfile.lock')
+        end
+        assert('application bundle was not regenerated identically') { files.call == generated }
+      end,
       'default setup' => proc { |dir| Bundler.setup; refuse(dir, 'bundler.active') },
       'grouped setup' => proc { |dir| Bundler.setup(:default); refuse(dir, 'bundler.active') },
       'default setup then reset_paths!' => proc { |dir| Bundler.setup; Bundler.reset_paths!; refuse(dir, 'bundler.active') },

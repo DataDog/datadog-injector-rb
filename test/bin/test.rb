@@ -50,7 +50,7 @@ INJECTION_DIR = File.expand_path(File.join(__dir__, '..', '..'))
 
 SUITE = [
   { fixture: 'bundler' } => {
-    [{}, { env: 'PRELOAD_BUNDLER=true' }] => {
+    [{}, { env: 'PRELOAD_BUNDLER=true' }, { env: ['GEM_HOME=/tmp/gh', 'GEM_PATH=/tmp/gh'] }] => {
       [
         { engine: 'ruby', version: '2.6' },
         { engine: 'ruby', version: '2.7' },

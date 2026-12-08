@@ -141,8 +141,10 @@ class << self
       version ? gem('bundler', version) : gem('bundler')
 
       spec = Gem.loaded_specs['bundler']
-      # A prior require can select a root before this loader runs. Ignore
-      # unrelated helpers such as bootsnap/bundler.rb.
+      # Bundler can be loaded before the injector: a command-line
+      # `-rbundler/setup` runs before RUBYOPT's `-r`, and Ruby children of a
+      # `Bundler.setup` process require `BUNDLER_SETUP` as RubyGems boots.
+      # Reuse that root. Ignore unrelated helpers such as bootsnap/bundler.rb.
       loaded = $LOADED_FEATURES.find do |path|
         path =~ %r{/bundler\.rb\z} &&
           File.file?(File.join(File.dirname(path), 'bundler', 'version.rb'))

@@ -3,7 +3,6 @@ module InjectorScope
   extend Imports::Loader
 
   def self.call: (injection_context context) -> untyped
-  def self.sources: (injection_context context, String generated) -> [untyped, untyped]
   def self.publish: (String staged, String path) -> void
   def self.options_for: (untyped spec) -> Hash[String, bool | String]
   def self.failure: (String reason, Exception exception) -> isolated_failure

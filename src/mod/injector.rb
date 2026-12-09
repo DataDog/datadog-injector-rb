@@ -154,8 +154,12 @@ module Patch
         end
 
         # Append injected gem lines to Gemfile on disk
+        #
+        # Like Bundler's own injector, only when there is something to inject:
+        # reselecting with a generated Gemfile finds every gem already there,
+        # and an empty append still adds a blank separator each time.
         begin
-          append_to(gemfile_path, build_gem_lines(@options[:conservative_versioning]))
+          append_to(gemfile_path, build_gem_lines(@options[:conservative_versioning])) if @deps.any?
         rescue StandardError => e
           raise GemfileWriteError.new("Failed to append to gemfile", e)
         end
@@ -283,8 +287,13 @@ class << self
       package_locked = Bundler::LockfileParser.new(Bundler.read_file(package_lockfile))
 
       begin
-        File.write(datadog_gemfile, File.read(app_gemfile))
-        File.write(datadog_lockfile, File.read(app_lockfile))
+        # A process selecting with the generated Gemfile itself would truncate
+        # it while other processes read it. Injection leaves it untouched when
+        # nothing is missing.
+        unless app_gemfile.to_s == datadog_gemfile
+          File.write(datadog_gemfile, File.read(app_gemfile))
+          File.write(datadog_lockfile, File.read(app_lockfile))
+        end
       rescue StandardError => e
         # Return through the isolation envelope, rather than unwinding the child process.
         next failure('fs.write', e)

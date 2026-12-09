@@ -75,14 +75,12 @@ safe to adopt. A deferred request attempts selection and uses the common live
 defence. Already-restricted processes refuse replacement without undoing their
 existing activation.
 
-A child inheriting the generated bundle therefore selects again. It generates
-from the application Gemfile and lockfile recorded with that bundle in
-`DD_INTERNAL_RUBY_INJECTOR_APP_GEMFILE` and `DD_INTERNAL_RUBY_INJECTOR_APP_LOCKFILE`,
-not from the generated Gemfile. The record applies only while the selected
-Gemfile is the one generated beside the recorded Gemfile; it locates sources and
-does not authorise reuse. Each selection prepares private copies and renames
-them into place only when they change, so processes using the generated files
-never see them partly written by the injector.
+A child inheriting the generated bundle therefore selects again, with the
+parent's generated Gemfile as its own. That regeneration is idempotent: every
+packaged gem is already declared, so nothing is appended and the result is
+byte-identical. Each selection prepares private copies and renames them into
+place only when they change, so processes using the generated files never see
+them partly written by the injector.
 
 ## Bundle selection
 

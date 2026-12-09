@@ -270,8 +270,13 @@ class << self
       package_locked = Bundler::LockfileParser.new(Bundler.read_file(package_lockfile))
 
       begin
-        File.write(datadog_gemfile, File.read(app_gemfile))
-        File.write(datadog_lockfile, File.read(app_lockfile))
+        # A process selecting with the generated Gemfile itself would truncate
+        # it while other processes read it. Injection leaves it untouched when
+        # nothing is missing.
+        unless app_gemfile.to_s == datadog_gemfile
+          File.write(datadog_gemfile, File.read(app_gemfile))
+          File.write(datadog_lockfile, File.read(app_lockfile))
+        end
       rescue StandardError => e
         return [nil, *Err.new("fs.write", e).to_a]
       end

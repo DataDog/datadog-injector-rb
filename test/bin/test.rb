@@ -536,6 +536,7 @@ SUITE = [
           'telemetry should include complete',
           'telemetry should not include error',
           'reselection should keep the new gemfile',
+          'reselection should not rewrite the new gemfile',
           'reselection should keep the new lockfile',
         ],
       },
@@ -975,6 +976,11 @@ example 'reselection should keep the new gemfile' do |context|
   File.binread(File.join(context.path, 'datadog.gemfile')) == File.binread(File.join(context.path, 'selected.gemfile')) rescue nil
 end
 
+# A rewrite with the same content still truncates the file in place first.
+example 'reselection should not rewrite the new gemfile' do |context|
+  File.mtime(File.join(context.path, 'datadog.gemfile')) == File.mtime(File.join(context.path, 'selected.gemfile')) rescue nil
+end
+
 example 'reselection should keep the new lockfile' do |context|
   File.binread(File.join(context.path, 'datadog.gemfile.lock')) == File.binread(File.join(context.path, 'selected.gemfile.lock')) rescue nil
 end
@@ -1351,7 +1357,7 @@ def main(argv)
           # Select again with the generated Gemfile itself, as a process with
           # `BUNDLE_GEMFILE` pinned to it but no injector marker does.
           if group[:reselect] && File.exist?('datadog.gemfile')
-            FileUtils.cp('datadog.gemfile', 'selected.gemfile')
+            FileUtils.cp('datadog.gemfile', 'selected.gemfile', preserve: true)
             FileUtils.cp('datadog.gemfile.lock', 'selected.gemfile.lock')
             pinned = env.merge('BUNDLE_GEMFILE' => File.expand_path('datadog.gemfile'))
             2.times do

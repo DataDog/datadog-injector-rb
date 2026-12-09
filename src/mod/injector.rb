@@ -278,11 +278,10 @@ class << self
     datadog_gemfile  = File.join(out, 'datadog.gemfile')
     datadog_lockfile = File.join(out, 'datadog.gemfile.lock')
 
-    # pinpoint app gemfile and lockfile
-    app_gemfile, app_lockfile = sources(context, datadog_gemfile)
-
     # Other processes may be using the generated files. Prepare private
     # copies and rename them into place, so that none sees them partly written.
+    # A child inheriting the generated bundle selects with it as its Gemfile:
+    # with nothing missing, its copy comes out identical and is discarded.
     # @type var staged_gemfile: String?
     # @type var staged_lockfile: String?
     staged_gemfile  = "#{datadog_gemfile}.#{Process.pid}.#{Random.new_seed.to_s(36)}"
@@ -295,6 +294,10 @@ class << self
       BUNDLER.send(:require!)
       bundler_gem_home = Gem.loaded_specs.fetch('bundler').base_dir
       Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{context[:bundler][:bundle_path]}:#{bundler_gem_home}:#{ENV['GEM_PATH']}" }
+
+      # pinpoint app gemfile and lockfile
+      app_gemfile  = context[:bundler][:gemfile]
+      app_lockfile = context[:bundler][:lockfile]
 
       # TODO: this could be gathered in context
       # list gems packaged for injection
@@ -435,8 +438,6 @@ class << self
     end
 
     ENV['BUNDLE_GEMFILE'] = gemfile
-    ENV['DD_INTERNAL_RUBY_INJECTOR_APP_GEMFILE'] = app_gemfile.to_s
-    ENV['DD_INTERNAL_RUBY_INJECTOR_APP_LOCKFILE'] = app_lockfile.to_s
     # Gem.paths refreshes can run post_reset hooks which read the old definition.
     # Invalidate after those lookups, before the caller consumes the new bundle.
     if Object.const_defined?(:Bundler) && !Object.autoload?(:Bundler) && Bundler.respond_to?(:reset_paths!)
@@ -448,21 +449,6 @@ class << self
     # Only a failed or interrupted preparation leaves its private copies.
     [staged_gemfile, staged_lockfile].each { |path| File.unlink(path) if path && File.file?(path) }
   end
-
-  # A process inheriting the generated bundle has it as its own Gemfile.
-  # Generate from the application files it was derived from, recorded along
-  # with it: copying the generated Gemfile would append to it again.
-  def sources(context, generated)
-    gemfile = ENV['DD_INTERNAL_RUBY_INJECTOR_APP_GEMFILE']
-    lockfile = ENV['DD_INTERNAL_RUBY_INJECTOR_APP_LOCKFILE']
-    if gemfile && lockfile && context[:bundler][:gemfile].to_s == generated &&
-        File.join(File.dirname(gemfile), 'datadog.gemfile') == generated
-      [gemfile, lockfile]
-    else
-      [context[:bundler][:gemfile], context[:bundler][:lockfile]]
-    end
-  end
-  private :sources
 
   # Replace generated files by renaming, and only when they change: other
   # processes may be reading them.

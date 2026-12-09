@@ -214,8 +214,33 @@ module IntentTest
         require 'intent_extra'
         #{probe}
       RUBY
+      pinning = <<~RUBY
+        require 'bundler/setup'
+        files = %w[datadog.gemfile datadog.gemfile.lock]
+        generated = files.map { |path| File.binread(path) }
+        # Processes given only `BUNDLE_GEMFILE`, without the injector's
+        # environment, select again with the generated Gemfile as their own.
+        pinned = { 'BUNDLE_GEMFILE' => File.expand_path('datadog.gemfile') }
+        # `bundle exec` replaces the CLI process, so both lifecycles report from
+        # one PID; keep it out of the per-process telemetry accounting. It only
+        # loads the package gem in this vendored bundle if both selections ran.
+        unreported = pinned.merge('DD_TELEMETRY_FORWARDER_PATH' => nil)
+        child = "require 'bundler/setup'; require 'intent_app'; require 'intent_extra'"
+        Bundler.with_original_env do
+          2.times do
+            system(pinned, RbConfig.ruby, '-e', child) or abort 'pinned child failed'
+            system(unreported, 'bundle', 'exec', RbConfig.ruby, '-e', child) or abort 'pinned bundle exec failed'
+          end
+        end
+        abort 'pinned processes changed the generated bundle' unless files.map { |path| File.binread(path) } == generated
+        require 'intent_app'
+        require 'intent_extra'
+        #{probe}
+      RUBY
       { 'vendored' => { 'BUNDLE_PATH' => File.join(vendored, 'vendor/bundle') },
         'deployment' => { 'BUNDLE_DEPLOYMENT' => 'true' } }.each do |mode, settings|
+        check.call("pinned #{mode} processes regenerate the bundle without changing it", pinning, :active,
+          settings, :app => vendored, :processes => 3)
         check.call("#{mode} children regenerate the bundle without changing it", inheritance, :active,
           settings.merge('INTENT_CHILDREN' => '1', 'INTENT_ROUNDS' => '2'), :app => vendored, :processes => 3)
         check.call("concurrent #{mode} children never observe a partial bundle", inheritance, :active,

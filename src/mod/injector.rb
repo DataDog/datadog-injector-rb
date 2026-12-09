@@ -144,8 +144,12 @@ module Patch
         end
 
         # Append injected gem lines to Gemfile on disk
+        #
+        # Like Bundler's own injector, only when there is something to inject:
+        # reselecting with a generated Gemfile finds every gem already there,
+        # and an empty append still adds a blank separator each time.
         begin
-          append_to(gemfile_path, build_gem_lines(@options[:conservative_versioning]))
+          append_to(gemfile_path, build_gem_lines(@options[:conservative_versioning])) if @deps.any?
         rescue StandardError => e
           raise GemfileWriteError.new("Failed to append to gemfile", e)
         end

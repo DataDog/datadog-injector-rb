@@ -1,7 +1,7 @@
 # ruby-version-min: 1.8.7
 
 class << self
-  def call(status)
+  def entry(status)
     result = []
 
     if status[:inject][:ruby][:selection_required]
@@ -37,6 +37,25 @@ class << self
     if !status[:inject][:ruby][:force]['runtime.fork'] && !status[:runtime][:fork]
       result << { :name => 'runtime.fork', :reason => 'runtime.forkless' }
     end
+
+    result
+  end
+
+  def intent(observation)
+    case observation
+    when :unrequested
+      [{ :name => 'bundler.requested', :reason => 'bundler.unrequested' }]
+    when :unsupported
+      [{ :name => 'runtime.observer', :reason => 'runtime.observer' }]
+    when :interrupted
+      [{ :name => 'bundler.preparation', :reason => 'bundler.state' }]
+    else
+      []
+    end
+  end
+
+  def call(status)
+    result = entry(status)
 
     if !status[:inject][:ruby][:force]['rubygems.version'] && lower(status[:bundler][:rubygems], 3, 4, 0)
       result << { :name => 'rubygems.version', :reason => 'rubygems.version', :value => status[:bundler][:rubygems] }

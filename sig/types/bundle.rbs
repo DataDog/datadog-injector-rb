@@ -12,3 +12,32 @@ type bundle_boot_context = {
 }
 
 type injection_context = context_status
+
+type injector_package = ruby_package
+
+type injection_preferences = {
+  preload: Hash[Symbol, untyped],
+  ruby: {
+    package: injector_package,
+    force: Hash[String, bool],
+    resolution: :local | :remote,
+    selection_required: bool
+  }
+}
+
+type injection_ruby = ruby_status
+
+type injection_runtime = {
+  fork: bool,
+  spawn: bool,
+  platform: String,
+  version: String,
+  name: String
+}
+
+type injection_entry_context = {
+  boot: bundle_boot_context,
+  inject: injection_preferences,
+  ruby: injection_ruby,
+  runtime: injection_runtime
+}

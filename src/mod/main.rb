@@ -1,130 +1,106 @@
 # ruby-version-min: 1.8.7
 
-# Main module
-#
-# This module gets evaluated immediately
+TELEMETRY = import 'telemetry'
+@started_pid = Process.pid
+TELEMETRY.emit([{ :name => 'library_entrypoint.start' }])
 
-telemetry = import 'telemetry'
-process = import 'process'
+REPORT = import 'report'
+LOG = import 'log'
+CONTEXT = import 'context'
+BUNDLER = import 'bundler'
 
-# Emit start immediately
-telemetry.emit([{ :name => 'library_entrypoint.start' }])
+class << self
+  def start
+    return if @started_pid == Process.pid
 
-log = import 'log'
-report = import 'report'
-bundler = import 'bundler'
+    @started_pid = Process.pid
+    TELEMETRY.emit([{ :name => 'library_entrypoint.start' }])
+  end
 
-# TODO: config
+  def conclude(name, tags, result)
+    return if @concluded_pid == Process.pid
 
-# stage 1: gather context
-context = import 'context'
+    @concluded_pid = Process.pid
+    TELEMETRY.emit([{ :name => name, :tags => tags }], { :result => result })
+  end
 
-context_status = if ENV['DD_INTERNAL_RUBY_INJECTOR_UNBUNDLED'] == 'true'
-                   log.info { 'inject:abort reason:bundler.unbundled.env' }
-                   telemetry.emit([
-                     { :name => 'library_entrypoint.abort', :tags => ['reason:bundler.unbundled.env'] },
-                   ], { :result => report.unbundled })
-                   nil
-                 else
-                   begin
-                     boot = context.boot
-                     cache_expected = boot[:inherited][:injector] == 'false' && ENV['DD_INTERNAL_RUBY_INJECTOR_BUNDLE'] == 'true'
-                     status = if Process.respond_to?(:fork) && (bundler.restoration_pending? || bundler.session?)
-                                context.isolate do
-                                  bundler.deactivate! if bundler.session?
-                                  bundler.restore_environment!
-                                  context.eval(boot)
-                                end
-                              else
-                                context.eval(boot)
-                              end
-                     status[:boot] = boot
-                     status[:inject][:ruby][:selection_required] = true if cache_expected
-                     status
-                   rescue StandardError => e
-                     log.info { "inject:fatal at:context exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
+  def failed(exception)
+    start
+    LOG.info { "inject:fatal exc:#{exception.class}:#{exception.message} at:#{exception.backtrace.first}" }
+    conclude('library_entrypoint.error',
+      ['reason:exc.fatal', "error_type:#{REPORT.error_type(exception)}"],
+      REPORT.raised(exception))
+  end
 
-                     telemetry.emit([
-                       { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal", "error_type:#{report.error_type(e)}"] },
-                     ], { :result => report.raised(e) })
-
-                     nil # NOOP: falls through to end
-                   end
-                 end
-
-unless context_status.nil?
-  # stage 2: check context against requirements
-
-  log.info { "context: #{context_status.merge(:bundler => context_status[:bundler].reject { |key, _| key == :configuration }).inspect}" }
-
-  guard = import 'guard'
-
-  result = begin
-             guard.call(context_status)
-           rescue StandardError => e
-             log.info { "inject:fatal at:guard exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
-
-             telemetry.emit([
-               { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal", "error_type:#{report.error_type(e)}"] },
-             ], { :result => report.raised(e) })
-
-             :exc
-           end
-
-  case result
-  when :exc
-    # NOOP, falls through to end
-  when Array
-    log.info { "guard:call result:#{result.inspect}" }
-
-    tags = result.map { |r| "reason:#{r[:reason]}" }
-
-    telemetry.emit([
-      { :name => 'library_entrypoint.abort', :tags => tags },
-    ], { :result => report.aborted(result) })
-
-  else
-    # stage 3: inject
-
-    log.info { 'inject:proceed' }
-
+  def prepare(status)
     injector = import 'injector'
-
-    if !context_status[:inject][:ruby][:selection_required]
-      log.info { 'inject:skip' }
-
-      telemetry.emit([
-        { :name => 'library_entrypoint.complete', :tags => ["reason:internal.skip"] },
-      ], { :result => report.cached })
+    injected, reason, type = injector.call(status)
+    if reason
+      conclude('library_entrypoint.error',
+        ["reason:#{reason}", "error_type:#{type || 'unknown'}"], REPORT.errored(reason))
     else
-      injected, err, error_type = begin
-                                   injector.call(context_status)
-                                 rescue LoadError, StandardError => e
-                                   log.info { "inject:fatal at:injector exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
-
-                                   telemetry.emit([
-                                     { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal", "error_type:#{report.error_type(e)}"] },
-                                   ], { :result => report.raised(e) })
-
-                                   [nil, :exc]
-                                 end
-
-      case err
-      when :exc
-        # NOOP, falls through to end
-      when String
-        log.info { "inject:error err:#{err.inspect}" }
-
-        telemetry.emit([
-          { :name => 'library_entrypoint.error', :tags => ["reason:#{err}", "error_type:#{error_type || 'unknown'}"] },
-        ], { :result => report.errored(err) })
-      else
-        log.info { 'inject:complete' }
-
-        telemetry.emit([
-          { :name => 'library_entrypoint.complete' },
-        ], { :result => bundler.cached? ? report.cached : report.completed(injected) })
-      end
+      result = BUNDLER.cached? ? REPORT.cached : REPORT.completed(injected)
+      conclude('library_entrypoint.complete', [], result)
     end
   end
+
+  def call(boot, observation, exception = nil)
+    start
+    return if @concluded_pid == Process.pid
+    if ENV['DD_INTERNAL_RUBY_INJECTOR_UNBUNDLED'] == 'true'
+      return conclude('library_entrypoint.abort',
+        ['reason:bundler.unbundled.env'], REPORT.unbundled)
+    end
+    return failed(exception) if exception
+
+    begin
+      guard = import 'guard'
+      if observation == :unrequested || observation == :interrupted
+        status = CONTEXT.entry(boot)
+        status[:inject][:ruby][:selection_required] = observation == :interrupted
+        reasons = guard.entry(status)
+      else
+        # Probe a restored view in the child; eligibility must precede any
+        # restoration or mutation in the parent.
+        status = if Process.respond_to?(:fork) && (BUNDLER.restoration_pending? || BUNDLER.session?)
+                   CONTEXT.isolate do
+                     BUNDLER.deactivate! if BUNDLER.session?
+                     BUNDLER.restore_environment!
+                     CONTEXT.eval(boot)
+                   end
+                 else
+                   CONTEXT.eval(boot)
+                 end
+        status[:boot] = boot
+        status[:inject][:ruby][:selection_required] = true
+        LOG.info { "context: #{status.merge(:bundler => status[:bundler].reject { |key, _| key == :configuration }).inspect}" }
+        reasons = Array(guard.call(status))
+      end
+      reasons.concat(guard.intent(observation))
+      if reasons.empty?
+        prepare(status)
+      else
+        conclude('library_entrypoint.abort',
+          reasons.map { |reason| "reason:#{reason[:reason]}" }, REPORT.aborted(reasons))
+      end
+    rescue StandardError, ScriptError => error
+      failed(error)
+    end
+  end
+end
+
+begin
+  if ENV['DD_INTERNAL_RUBY_INJECTOR_UNBUNDLED'] == 'true'
+    conclude('library_entrypoint.abort',
+      ['reason:bundler.unbundled.env'], REPORT.unbundled)
+  else
+    boot = CONTEXT.boot
+    boot[:inherited].each_value { |value| value.freeze if value }
+    boot[:inherited].freeze
+    boot.freeze
+    intent = import 'intent'
+    intent.defer { |observation, exception| call(boot, observation, exception) }
+  end
+rescue StandardError, ScriptError => error
+  failed(error)
 end

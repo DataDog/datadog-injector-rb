@@ -185,8 +185,7 @@ class << self
   end
   private :fs
 
-  def eval(boot_status = boot)
-    bundler = isolate { BUNDLER.status }
+  def entry(boot_status = boot)
     # @type var force: Hash[String, bool]
     force = {}
     ENV['DD_INTERNAL_RUBY_INJECTOR_FORCE'].to_s.split(',').each { |name| force[name.strip] = true }
@@ -213,6 +212,24 @@ class << self
         :platform => RUBY.platform,
         :prerelease => RUBY.prerelease?,
       },
+      :runtime => {
+        :fork => Process.respond_to?(:fork),
+        :spawn => Process.respond_to?(:spawn),
+        :platform => RUNTIME.platform,
+        :version => RUNTIME.version,
+        :name => RUNTIME.name,
+      },
+    }
+  end
+
+  def eval(boot_status = boot)
+    status = entry(boot_status)
+    bundler = isolate { BUNDLER.status }
+    {
+      :boot => status[:boot],
+      :inject => status[:inject],
+      :ruby => status[:ruby],
+      :runtime => status[:runtime],
       :process => {
         :exe => PROCESS.exe,
         :name => PROCESS.name,
@@ -221,13 +238,6 @@ class << self
         :wd => Dir.pwd,
       },
       :fs => fs(bundler),
-      :runtime => {
-        :fork => Process.respond_to?(:fork),
-        :spawn => Process.respond_to?(:spawn),
-        :platform => RUNTIME.platform,
-        :version => RUNTIME.version,
-        :name => RUNTIME.name,
-      },
       :bundler => bundler
     }
   end

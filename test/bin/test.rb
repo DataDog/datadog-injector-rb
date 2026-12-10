@@ -887,6 +887,7 @@ SUITE = [
           'telemetry start should not include result report',
           'telemetry conclusion should include result report',
           'reported result type should be error',
+          'telemetry should not include complete',
         ],
         { fixture: 'group' } => [
           'telemetry should include metadata.tracer_version',
@@ -1115,6 +1116,12 @@ end
 
 example 'telemetry should not include error' do |context|
   context.telemetry.none? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.error' } }
+end
+
+# Children of a failed injection, such as the process `bundle exec` starts, must
+# not take the inherited marker for a completed one and report cached success.
+example 'telemetry should not include complete' do |context|
+  context.telemetry.none? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.complete' } }
 end
 
 example 'error reason should include bundler.inject.resolve' do |context|

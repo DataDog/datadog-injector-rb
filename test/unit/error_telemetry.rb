@@ -13,16 +13,17 @@ module ErrorTelemetryTest
   end
 
   def Context.eval(boot_status = boot)
+    raise 'Explicitly unbundled children must not probe the bundle' if ErrorTelemetryTest.stage == :unbundled
     isolate { raise Errno::EACCES, 'private context details' } if ErrorTelemetryTest.stage == :context
     {
-      :inject => { :ruby => { :selection_required => true } },
+      :inject => { :ruby => { :selection_required => ErrorTelemetryTest.stage != :cached } },
       :bundler => { :configuration => nil },
     }
   end
 
   def Guard.call(context)
     raise NoMethodError, 'unexpected guard failure' if ErrorTelemetryTest.stage == :guard
-    return [{ :name => 'bundler.bundled', :reason => 'bundler.unbundled' }] if ErrorTelemetryTest.stage == :abort
+    return [{ :name => 'bundler.bundled', :reason => 'bundler.unbundled.gemfile' }] if ErrorTelemetryTest.stage == :abort
     nil
   end
 
@@ -38,6 +39,8 @@ module ErrorTelemetryTest
 
   def self.run
     previous = ENV.delete('DD_INTERNAL_RUBY_INJECTOR')
+    previous_unbundled = ENV.delete('DD_INTERNAL_RUBY_INJECTOR_UNBUNDLED')
+    previous_gemfile = ENV['BUNDLE_GEMFILE']
     [
       [:context, 'exc.fatal', 'internal_error', 'Errno::EACCES'],
       [:guard, 'exc.fatal', 'internal_error', 'NoMethodError'],
@@ -68,9 +71,43 @@ module ErrorTelemetryTest
         end
       end
     end
+
+    ENV['DD_INTERNAL_RUBY_INJECTOR_UNBUNDLED'] = 'true'
+    ENV['DD_INTERNAL_RUBY_INJECTOR'] = 'false'
+    [nil, '/missing/application/Gemfile'].each do |gemfile|
+      ENV['BUNDLE_GEMFILE'] = gemfile
+      before = ENV.to_hash
+      evaluate(:unbundled)
+      TestModules.assert_equal(2, events.length)
+      TestModules.assert_equal([{
+        :name => 'library_entrypoint.abort', :tags => ['reason:bundler.unbundled.env'],
+      }], events.last[0])
+      TestModules.assert_equal({
+        :result => 'abort',
+        :result_class => 'unbundled',
+        :result_reason => "The Ruby process was deliberately started outside the application's bundle",
+      }, events.last[1][:result])
+      TestModules.assert_equal(before, ENV.to_hash)
+    end
+
+    ENV.delete('DD_INTERNAL_RUBY_INJECTOR_UNBUNDLED')
+    evaluate(:cached)
+    TestModules.assert_equal(2, events.length)
+    TestModules.assert_equal([{
+      :name => 'library_entrypoint.complete', :tags => ['reason:internal.skip'],
+    }], events.last[0])
+    TestModules.assert_equal('success_cached', events.last[1][:result][:result_class])
+
+    report = TestModules.import('report')
+    TestModules.assert_equal('unbundled', report.class_of('bundler.unbundled.env'))
+    TestModules.assert_equal('unsupported_binary', report.class_of('bundler.unbundled.gemfile'))
+    TestModules.assert_equal('incompatible_component', report.class_of('bundler.unlocked'))
+    TestModules.assert_equal('The Ruby process is not running in a bundle (no Gemfile found)', report.text_for('bundler.unbundled.gemfile'))
     puts 'Error telemetry: one conclusion, existing reasons, metadata, and exception types passed'
   ensure
-    ENV['DD_INTERNAL_RUBY_INJECTOR'] = previous if previous
+    ENV['DD_INTERNAL_RUBY_INJECTOR'] = previous
+    ENV['DD_INTERNAL_RUBY_INJECTOR_UNBUNDLED'] = previous_unbundled
+    ENV['BUNDLE_GEMFILE'] = previous_gemfile
   end
 
   def self.evaluate(stage)

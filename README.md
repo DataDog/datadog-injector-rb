@@ -97,9 +97,18 @@ Children launched with Bundler's unbundled environment do not inherit or
 restart SSI injection. This preserves their requested isolation from the
 parent's virtual bundle.
 
+They report `library_entrypoint.abort` with `reason:bundler.unbundled.env`,
+result `abort`, and result class `unbundled`, before probing or restoring a
+bundle. This is distinct from `bundler.unbundled.gemfile`, meaning no Gemfile
+was found. The missing-lockfile reason remains `bundler.unlocked`.
+
 Puma's `prune_bundler` worker launch passes through this environment, so SSI
 does not instrument those workers, even when Puma selects an application bundle
 again afterwards. Supporting that launch mode would require a separate policy.
+
+Before release, consumers filtering the exact legacy
+`reason:bundler.unbundled` must be updated for the refined reasons. When this
+PR is combined with sibling #78, its legacy reason also needs reconciliation.
 
 ## Project Structure
 

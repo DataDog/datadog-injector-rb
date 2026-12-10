@@ -6,7 +6,7 @@ INJECTION_DIR = File.expand_path(File.join(__dir__, '..', '..'))
 #   for ruby:1.8..3.4 jruby:9.2..9.4
 #     telemetry should include start
 #     injection should abort
-#     abort reason should include bundler.unbundled
+#     abort reason should include bundler.unbundled.gemfile
 #
 # for fixture:deployment fixture:hot,env:BUNDLER_DEPLOYMENT=true
 #   for ruby:1.8..3.4 jruby:9.2..9.4
@@ -132,7 +132,7 @@ SUITE = [
       'telemetry should include metadata.tracer_version',
       'telemetry should include start',
       'injection should abort',
-      'abort reason should include bundler.unbundled',
+      'abort reason should include bundler.unbundled.gemfile',
       'telemetry start should not include result report',
       'telemetry conclusion should include result report',
       'reported result type should be abort',
@@ -638,10 +638,15 @@ SUITE = [
     { fixture: 'hot', inject: true, injector: 'datadog', launch: 'unbundled-child', packaged: true } => {
       [
         { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=unbundled' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=unbundled-hash' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=unbundled-block' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=unbundled-inplace' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=unbundled-away' },
       ] => [
         'telemetry should include complete',
         'unbundled child should not inherit virtual bundle',
         'unbundled child should close memfd',
+        'unbundled child should report explicit environment abort',
         'reported result type should be success',
       ],
     },
@@ -1022,8 +1027,8 @@ example 'abort reason should include bundler.deployment' do |context|
   context.telemetry.any? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.abort' && p['tags'].include?('reason:bundler.deployment') } }
 end
 
-example 'abort reason should include bundler.unbundled' do |context|
-  context.telemetry.any? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.abort' && p['tags'].include?('reason:bundler.unbundled') } }
+example 'abort reason should include bundler.unbundled.gemfile' do |context|
+  context.telemetry.any? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.abort' && p['tags'].include?('reason:bundler.unbundled.gemfile') } }
 end
 
 example 'abort reason should include bundler.gemdeps' do |context|
@@ -1056,10 +1061,6 @@ end
 
 example 'reported result type should be success' do |context|
   context.telemetry.any? { |e| e['points'].any? { |p| e['metadata']['result'] == 'success' } }
-end
-
-example 'reported result type should be skip' do |context|
-  context.telemetry.any? { |e| e['points'].any? { |p| e['metadata']['result'] == 'skip' } }
 end
 
 example 'reported result type should be abort' do |context|
@@ -1335,6 +1336,17 @@ end
 
 example 'unbundled child should close memfd' do |context|
   context.stdout.include?('injector-probe:memfd_closed=true')
+end
+
+example 'unbundled child should report explicit environment abort' do |context|
+  events = context.telemetry.select { |event| event['metadata']['result_class'] == 'unbundled' }
+  events.size == 1 && events.all? do |event|
+    event['points'] == [{
+      'name' => 'library_entrypoint.abort', 'tags' => ['reason:bundler.unbundled.env'],
+    }] &&
+      event['metadata']['result'] == 'abort' &&
+      event['metadata']['result_reason'] == "The Ruby process was deliberately started outside the application's bundle"
+  end
 end
 
 example 'payload content should not be stored in environment' do |context|

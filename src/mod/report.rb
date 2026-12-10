@@ -28,7 +28,8 @@ class << self
     when /^fs\./                         then 'incompatible_environment'
     when 'rubygems.version'              then 'incompatible_component'
     when 'bundler.version'               then 'incompatible_component'
-    when 'bundler.unbundled'             then 'unsupported_binary'
+    when 'bundler.unbundled.gemfile'     then 'unsupported_binary'
+    when 'bundler.unbundled.env'         then 'unbundled'
     when 'bundler.active'                then 'incompatible_environment'
     when 'bundler.state'                 then 'incompatible_environment'
     when 'bundler.unlocked'              then 'incompatible_component'
@@ -66,8 +67,10 @@ class << self
       "The Ruby runtime 'bundler' component version in use is out of range (expected:[2.4+,<5.0] actual:#{value})"
     when 'bundler.version.simulated'
       "Bundler is configured to simulate an incompatible version (expected:<5.0 actual:#{value})"
-    when 'bundler.unbundled'
+    when 'bundler.unbundled.gemfile'
       'The Ruby process is not running in a bundle (no Gemfile found)'
+    when 'bundler.unbundled.env'
+      "The Ruby process was deliberately started outside the application's bundle"
     when 'bundler.active'
       'Bundler has already set up or restricted this process'
     when 'bundler.state'
@@ -103,7 +106,8 @@ class << self
   end
 
   def unbundled
-    { :result => 'skip', :result_reason => 'Explicitly unbundled child', :result_class => 'unbundled' }
+    reason = 'bundler.unbundled.env'
+    { :result => 'abort', :result_reason => text_for(reason), :result_class => class_of(reason) }
   end
 
   def errored(err)

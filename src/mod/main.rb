@@ -19,29 +19,37 @@ bundler = import 'bundler'
 # stage 1: gather context
 context = import 'context'
 
-context_status = begin
-                   boot = context.boot
-                   cache_expected = boot[:inherited][:injector] == 'false' && ENV['DD_INTERNAL_RUBY_INJECTOR_BUNDLE'] == 'true'
-                   status = if Process.respond_to?(:fork) && (bundler.restoration_pending? || bundler.session?)
-                              context.isolate do
-                                bundler.deactivate! if bundler.session?
-                                bundler.restore_environment!
+context_status = if ENV['DD_INTERNAL_RUBY_INJECTOR_UNBUNDLED'] == 'true'
+                   log.info { 'inject:abort reason:bundler.unbundled.env' }
+                   telemetry.emit([
+                     { :name => 'library_entrypoint.abort', :tags => ['reason:bundler.unbundled.env'] },
+                   ], { :result => report.unbundled })
+                   nil
+                 else
+                   begin
+                     boot = context.boot
+                     cache_expected = boot[:inherited][:injector] == 'false' && ENV['DD_INTERNAL_RUBY_INJECTOR_BUNDLE'] == 'true'
+                     status = if Process.respond_to?(:fork) && (bundler.restoration_pending? || bundler.session?)
+                                context.isolate do
+                                  bundler.deactivate! if bundler.session?
+                                  bundler.restore_environment!
+                                  context.eval(boot)
+                                end
+                              else
                                 context.eval(boot)
                               end
-                            else
-                              context.eval(boot)
-                            end
-                   status[:boot] = boot
-                   status[:inject][:ruby][:selection_required] = true if cache_expected
-                   status
-                 rescue StandardError => e
-                   log.info { "inject:fatal at:context exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
+                     status[:boot] = boot
+                     status[:inject][:ruby][:selection_required] = true if cache_expected
+                     status
+                   rescue StandardError => e
+                     log.info { "inject:fatal at:context exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
 
-                   telemetry.emit([
-                     { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal", "error_type:#{report.error_type(e)}"] },
-                   ], { :result => report.raised(e) })
+                     telemetry.emit([
+                       { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal", "error_type:#{report.error_type(e)}"] },
+                     ], { :result => report.raised(e) })
 
-                   nil # NOOP: falls through to end
+                     nil # NOOP: falls through to end
+                   end
                  end
 
 unless context_status.nil?
@@ -87,7 +95,7 @@ unless context_status.nil?
 
       telemetry.emit([
         { :name => 'library_entrypoint.complete', :tags => ["reason:internal.skip"] },
-      ], { :result => ENV['DD_INTERNAL_RUBY_INJECTOR_UNBUNDLED'] == 'true' ? report.unbundled : report.cached })
+      ], { :result => report.cached })
     else
       injected, err, error_type = begin
                                    injector.call(context_status)

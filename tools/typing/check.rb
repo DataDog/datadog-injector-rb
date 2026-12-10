@@ -114,8 +114,8 @@ module TypeCheck
     ),
     Mutation.new(
       'invalid result metadata', 'src/mod/report.rb',
-      ":result => 'abort'",
-      ":result => 'aborted'",
+      "{ :result => 'abort', :result_reason => reason_text, :result_class => reason_class }",
+      "{ :result => 'aborted', :result_reason => reason_text, :result_class => reason_class }",
       'Ruby::MethodBodyTypeMismatch'
     ),
     Mutation.new(

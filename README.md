@@ -158,6 +158,10 @@ and is marked truncated.
 Non-exception causes are omitted, with truncation recorded. Nil and other
 string-convertible diagnostic messages are converted to plain strings.
 
+Successful values are reduced to arrays, hashes, symbols, numbers, booleans,
+nil, and strings. Strings, including the `to_s` of anything else, cross as plain
+`String` copies, without a subclass, instance variables, or singleton methods.
+
 ## License
 
 Copyright (c) Datadog, Inc. See `LICENSE` file.

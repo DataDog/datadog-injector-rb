@@ -111,16 +111,21 @@ class << self
     value
   end
 
+  # Copy strings: a subclass, instance variable, or singleton method may fail
+  # to dump in the child, name a class the parent lacks, or run code as the
+  # parent loads it.
   def primitive(val)
     case val
-    when String, Symbol, Integer, Float, TrueClass, FalseClass, NilClass
+    when String
+      String.new(val)
+    when Symbol, Integer, Float, TrueClass, FalseClass, NilClass
       val
     when Array
       val.map { |v| primitive(v) }
     when Hash
       Hash[val.map { |k, v| [primitive(k), primitive(v)] }]
     else
-      val.to_s
+      String.new(val.to_s)
     end
   end
   private :primitive

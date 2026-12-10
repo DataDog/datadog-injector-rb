@@ -33,6 +33,26 @@ module ContextIsolationTest
       return
     end
 
+    # Results cross as plain strings, whatever string subclass or state the child returned.
+    value = Context.isolate do
+      Object.const_set(:ChildOnlyText, Class.new(String))
+      text = ChildOnlyText.new('child text')
+      text.instance_variable_set(:@unmarshallable, proc {})
+      rendered = Object.new
+      def rendered.to_s
+        text = ChildOnlyText.new('rendered')
+        def text.extra; end
+        text
+      end
+      [text, { text => rendered }]
+    end
+    TestModules.assert_equal(false, Object.const_defined?(:ChildOnlyText))
+    TestModules.assert_equal(['child text', { 'child text' => 'rendered' }], value)
+    [value[0], value[1].keys.first, value[1].values.first].each do |text|
+      TestModules.assert_equal(String, text.class)
+      TestModules.assert_equal([], text.instance_variables)
+    end
+
     boxed = error do
       # Neither the original class, its superclass, nor its cause exists in the parent.
       Object.const_set(:ChildOnlyErrors, Module.new)

@@ -36,15 +36,15 @@ module TypeCheck
     ),
     Mutation.new(
       'non-string snapshot message', 'src/mod/context.rb',
-      ':message => String.new(exception.message.to_s),',
+      ':message => message_of(exception),',
       ':message => 123,',
-      'Ruby::ArgumentTypeMismatch'
+      'Ruby::MethodBodyTypeMismatch'
     ),
     Mutation.new(
       'unchecked optional cause traversal', 'src/mod/context.rb',
       'while exception.is_a?(Exception) && exceptions.length < MAX_CHAIN_LENGTH',
       'while exceptions.length < MAX_CHAIN_LENGTH',
-      ['Ruby::ArgumentTypeMismatch', 'Ruby::NoMethod', 'Ruby::NoMethod', 'Ruby::NoMethod']
+      ['Ruby::ArgumentTypeMismatch', 'Ruby::ArgumentTypeMismatch', 'Ruby::NoMethod']
     ),
     Mutation.new(
       'unchecked optional wrapper cause', 'src/mod/injector.rb',

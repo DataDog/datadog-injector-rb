@@ -59,7 +59,7 @@ class << self
     end
 
     if !status[:inject][:ruby][:force]['bundler.bundled'] && !status[:bundler][:bundled]
-      result << { :name => 'bundler.bundled', :reason => 'bundler.unbundled' }
+      result << { :name => 'bundler.bundled', :reason => 'bundler.unbundled.gemfile' }
     end
 
     if !status[:inject][:ruby][:force]['bundler.locked'] && !status[:bundler][:locked]

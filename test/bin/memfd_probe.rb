@@ -58,7 +58,7 @@ if defined?(Bundler) && ENV['DD_INTERNAL_RUBY_INJECTOR_BUNDLE'] == 'true'
   end
 
   # Setup comes from inherited RUBYOPT; require the bundle as an application would.
-  Bundler.require if ENV['DD_TEST_BUNDLE_CHILD'] && ENV['DD_TEST_BUNDLE_CHILD'] != 'unbundled'
+  Bundler.require if ENV['DD_TEST_BUNDLE_CHILD'] && !ENV['DD_TEST_BUNDLE_CHILD'].start_with?('unbundled')
 
   puts "injector-probe:gemfile_patched=#{gemfile_disk != gemfile_mem}"
   puts "injector-probe:lockfile_patched=#{lockfile_disk != lockfile_mem}"
@@ -87,6 +87,10 @@ if defined?(Bundler) && ENV['DD_INTERNAL_RUBY_INJECTOR_BUNDLE'] == 'true'
     child_env = {
       'DD_TEST_BUNDLE_CHILD_PHASE' => 'true',
       'DD_TEST_EXPECTED_GRAPH' => JSON.generate(graph),
+    }
+    unbundled_env = {
+      'DD_TEST_BUNDLE_CHILD_PHASE' => 'true',
+      'DD_TEST_CLOSED_MEMFD' => fd,
     }
     script = File.expand_path($0)
     success = case launch
@@ -126,14 +130,16 @@ if defined?(Bundler) && ENV['DD_INTERNAL_RUBY_INJECTOR_BUNDLE'] == 'true'
                 child_env['DD_TEST_EXPECTED_GRAPH'] = JSON.generate(expected)
                 system child_env, RbConfig.ruby, script, fd.to_i => fd.to_i
               when 'unbundled'
-                Bundler.unbundled_system(
-                  {
-                    'DD_TEST_BUNDLE_CHILD_PHASE' => 'true',
-                    'DD_TEST_CLOSED_MEMFD' => fd,
-                  },
-                  RbConfig.ruby,
-                  script
-                )
+                Bundler.unbundled_system(unbundled_env, RbConfig.ruby, script)
+              when 'unbundled-hash'
+                system Bundler.unbundled_env.merge(unbundled_env), RbConfig.ruby, script
+              when 'unbundled-block'
+                Bundler.with_unbundled_env { system unbundled_env, RbConfig.ruby, script }
+              when 'unbundled-inplace'
+                Bundler.unbundle_env!
+                system unbundled_env, RbConfig.ruby, script
+              when 'unbundled-away'
+                Bundler.with_unbundled_env { system unbundled_env, RbConfig.ruby, '-C/', script }
               end
     raise "child launch failed: #{launch}" unless success
   end

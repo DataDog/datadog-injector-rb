@@ -14,12 +14,11 @@ The read-only bundle extension also declares context records, virtual payloads,
 the eleven-field resolver envelope, and the session/cache adapter APIs.
 Bundler's provider implementation remains an explicit trusted boundary.
 
-The current explicitly-unbundled `skip` outcome is awaiting schema consultation.
-It deliberately fails the unchanged `result_report` contract at
-`src/mod/report.rb#unbundled` with `Ruby::MethodBodyTypeMismatch`. No alternate
-return record or diagnostic suppression is used. Until that mapping is agreed,
-the integrated production check and its normal regression entry point remain
-blocked, not green.
+Explicitly unbundled children report `abort` with the specific `unbundled`
+result class. This conforms to the unchanged `result_report` contract:
+`abort | error | success`. Both plain strict checking and the normal regression
+entry point check the production source without a held diagnostic, alternate
+return record, or suppression.
 
 ## Run
 

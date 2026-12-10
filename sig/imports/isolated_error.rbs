@@ -1,6 +1,7 @@
 # Shared identity for the context provider's exception and its imported aliases.
 class IsolatedError < StandardError
   MAX_CHAIN_LENGTH: Integer
+  UNREADABLE: String
 
   @original_class: String
   @original_ancestors: Array[String]
@@ -15,5 +16,9 @@ class IsolatedError < StandardError
   attr_reader causes_truncated: bool
 
   def self.capture: (Exception exception) -> exception_data
+  def self.snapshot: (Exception exception) -> exception_snapshot
+  def self.diagnostic: [T] () { () -> T } -> T?
+  def self.name_of: (Module type) -> String
+  def self.message_of: (Exception exception) -> String
   def initialize: (exception_data data) -> void
 end

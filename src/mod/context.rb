@@ -19,7 +19,8 @@ class IsolatedError < StandardError
 
   def self.capture(exception)
     # @type var exception: Exception?
-    exceptions = [] #: Array[exception_snapshot]
+    # @type var exceptions: Array[exception_snapshot]
+    exceptions = []
     seen = [] #: Array[Exception]
 
     while exception.is_a?(Exception) && exceptions.length < MAX_CHAIN_LENGTH && !seen.any? { |previous| previous.equal?(exception) }

@@ -103,6 +103,10 @@ Steep's missing-definition check otherwise expects explicit `def` nodes.
 They do not suppress checking ordinary method bodies. Runtime tests still
 verify those generated readers.
 
+The isolated-error helpers share the snapshot contract. `diagnostic` preserves
+its block's type or returns nil, and `name_of` accepts a `Module`. Unbound core
+method calls still have dynamic return types in the library signatures.
+
 The `boundaries.rbs` files intentionally leave the following dynamic parts
 unchecked:
 
@@ -171,7 +175,7 @@ and introduces one defect at a time:
 
 1. Restore #70's nil-cause dereference; require `Ruby::NoMethod`.
 2. Remove fields from the failure tuple; require `Ruby::MethodBodyTypeMismatch`.
-3. Put an integer in a snapshot message; require `Ruby::ArgumentTypeMismatch`.
+3. Put an integer in a snapshot message; require `Ruby::MethodBodyTypeMismatch`.
 4. Remove the optional-cause guard; require the expected argument and
    missing-method diagnostics.
 5. Dereference the optional wrapper result; require `Ruby::NoMethod`.

@@ -16,6 +16,36 @@ module IntentCoordinationTest
 
   def self.run
     cases = {
+      'a targeted hook that fires keeps observing Bundler' => proc do |intent, bundler|
+        calls = 0
+        bundler.define_singleton_method(:setup) { calls += 1 }
+        outcomes = []
+        intent.defer { |observation, error| outcomes << [observation, error] }
+        assert('a firing hook was refused') { outcomes.empty? }
+        bundler.setup
+        assert('setup was not observed') { outcomes == [[:requested, nil]] && calls == 1 }
+      end,
+      'a targeted hook that never fires falls back at once' => proc do |intent, bundler|
+        # Accepts every target and delivers nothing, as JRuby 10.0.8.1 does
+        # without --debug, rather than raising like runtimes without targets.
+        enabled = []
+        silent = Class.new do
+          define_method(:initialize) { |*events| }
+          define_method(:enable) { |*options| enabled << options; true }
+          define_method(:disable) { enabled << :disabled; false }
+        end
+        intent.const_set(:TracePoint, silent)
+        calls = 0
+        bundler.define_singleton_method(:setup) { calls += 1 }
+        outcomes = []
+        intent.defer { |observation, error| outcomes << [observation, error] }
+        assert('a silent hook was trusted') { outcomes == [[:unsupported, nil]] }
+        assert('the probe was not targeted and disabled') do
+          enabled.size == 2 && Method === enabled[0][0][:target] && enabled[1] == :disabled
+        end
+        bundler.setup
+        assert('the fallback kept observing') { outcomes == [[:unsupported, nil]] && calls == 1 }
+      end,
       'competing callers wait until preparation returns' => proc do |intent, bundler|
         entered = Queue.new
         release = Queue.new

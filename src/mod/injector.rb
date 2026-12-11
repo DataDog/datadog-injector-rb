@@ -41,7 +41,14 @@ module Patch
       # TODO: also it does not uses gempfile_path: report upstream?
       # Bundler.definition.ensure_equivalent_gemfile_and_lockfile(true)
 
-      Bundler.settings.temporary(:deployment => false, :frozen => false) do
+      # Deployment supplies an implicit vendor/bundle path. Preserve Bundler's
+      # selected path root, without its Ruby scope, before relaxing deployment.
+      path = Bundler.settings.path
+      # Older Bundler validates temporary relative paths against Dir.pwd.
+      # Configured bundle roots are relative to the Gemfile, not the caller.
+      root = path.explicit_path && File.expand_path(path.explicit_path, Bundler.root)
+      Bundler.settings.temporary(:deployment => false, :frozen => false,
+                                 :path => root, 'path.system' => path.system_path) do
         builder = Bundler::Dsl.new
 
         # Gemfile original contents: read, parse, evaluate
@@ -381,11 +388,10 @@ class << self
       # back rather than recomputing it.
       ENV['GEM_PATH'] = Gem.path.join(File::PATH_SEPARATOR)
 
-      # Set GEM_HOME in ENV for child processes. This does not reset @paths
-      # or Gem.dir in the current process, but child processes (and any
-      # future Gem.paths reset) will resolve GEM_HOME to the app's bundle
-      # path, where app gems are installed.
+      # Export the home for child VMs and refresh this VM before the Bundler
+      # patch derives its bundle path from Gem.dir.
       ENV['GEM_HOME'] = app_bundle_path
+      Gem.paths = { 'GEM_HOME' => ENV['GEM_HOME'], 'GEM_PATH' => ENV['GEM_PATH'] }
 
       BUNDLER.patch!
     else

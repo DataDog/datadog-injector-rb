@@ -1,4 +1,5 @@
 # ruby-version-min: 1.8.7
+# @type self: singleton(ContextScope)
 
 PROCESS = import 'process'
 BUNDLER = import 'bundler'
@@ -6,12 +7,16 @@ RUBY = import 'ruby'
 RUNTIME = import 'runtime'
 
 class IsolatedError < StandardError
+  # @dynamic original_class, original_ancestors, original_message, causes, causes_truncated
   MAX_CHAIN_LENGTH = 16
 
   attr_reader :original_class, :original_ancestors, :original_message, :causes, :causes_truncated
 
   def self.capture(exception)
+    # @type var exception: Exception?
+    # @type var exceptions: Array[exception_snapshot]
     exceptions = []
+    # @type var seen: Array[Exception]
     seen = []
 
     while exception.is_a?(Exception) && exceptions.length < MAX_CHAIN_LENGTH && !seen.any? { |previous| previous.equal?(exception) }
@@ -41,14 +46,15 @@ class IsolatedError < StandardError
   end
 
   def initialize(data)
-    original = data[:exceptions].first
+    original = data[:exceptions].fetch(0)
     @original_class = original[:class_name]
     @original_ancestors = original[:ancestors]
     @original_message = original[:message]
     @causes = data[:exceptions].drop(1)
     @causes_truncated = data[:truncated]
     super("#{@original_class}: #{@original_message}")
-    set_backtrace(original[:backtrace])
+    backtrace = original[:backtrace]
+    backtrace ? set_backtrace(backtrace) : set_backtrace(nil)
   end
 end
 
@@ -130,13 +136,17 @@ class << self
 
   def eval
     bundler = isolate { BUNDLER.status }
+    # @type var force: Hash[String, bool]
+    force = {}
+    ENV['DD_INTERNAL_RUBY_INJECTOR_FORCE'].to_s.split(',').each { |name| force[name.strip] = true }
+    preload = {} #: Hash[Symbol, untyped]
 
     {
       :inject => {
-        :preload => {},
+        :preload => preload,
         :ruby => {
           :package => package,
-          :force => Hash[ENV['DD_INTERNAL_RUBY_INJECTOR_FORCE'].tap { |s| break(s && s.split(',').map(&:strip) || []) }.map { |k| [k, true] }],
+          :force => force,
           :resolution => ENV['DD_INTERNAL_RUBY_INJECTOR_RESOLUTION'] == 'remote' ? :remote : :local,
         },
       },

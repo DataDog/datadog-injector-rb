@@ -49,6 +49,22 @@ INJECTION_DIR = File.expand_path(File.join(__dir__, '..', '..'))
 #       telemetry should include complete
 
 SUITE = [
+  { fixture: 'bundler' } => {
+    [{}, { env: 'PRELOAD_BUNDLER=true' }, { env: ['GEM_HOME=/tmp/gh', 'GEM_PATH=/tmp/gh'] }] => {
+      [
+        { engine: 'ruby', version: '2.6' },
+        { engine: 'ruby', version: '2.7' },
+        { engine: 'ruby', version: '3.0' },
+        { engine: 'ruby', version: '3.1' },
+        { engine: 'ruby', version: '3.4' },
+        { engine: 'ruby', version: '4.0' },
+      ] => [
+        'telemetry should include start',
+        'injection should abort',
+        'telemetry should not include error',
+      ],
+    },
+  },
   [
     { fixture: 'hot', bundle: 'unlocked' },
     { fixture: 'deployment', bundle: 'unlocked' },
@@ -526,6 +542,60 @@ SUITE = [
         'reported result type should be success',
       ],
     },
+    { fixture: 'vendored', inject: true, injector: 'datadog', packaged: true, engine: 'ruby', script: 'nested.rb' } => {
+      [{ version: '2.7' }, { version: '3.4' }] => {
+        [{ entrypoint: 'src/injector.rb' }, { entrypoint: 'test/bin/auto_inject' }] => {
+          [{}, { command: 'load' }, { command: 'load', env: 'BUNDLE_DISABLE_EXEC_LOAD=true' }] => [
+            'telemetry should include complete',
+            'telemetry should not include error',
+          ],
+        },
+      },
+    },
+    { fixture: 'git', isolated: true, inject: true, injector: 'datadog', packaged: true } => {
+      [
+        { env: 'BUNDLE_PATH=vendor/git' },
+        { env: ['BUNDLE_PATH=vendor/git', 'BUNDLE_DEPLOYMENT=true'] },
+        { env: 'BUNDLE_DEPLOYMENT=true' },
+        { env: 'BUNDLE_APP_CONFIG=config/deployment' },
+        { env: ['BUNDLE_APP_CONFIG=config/path', 'BUNDLE_PATH=vendor/unused', 'BUNDLE_DEPLOYMENT=true'] },
+      ] => {
+        [{ command: 'ruby' }, { command: 'load' }, {},
+         { command: 'subdirectory', env: 'BUNDLE_PATH_RELATIVE_TO_CWD=true' }] => {
+          [
+            { engine: 'ruby', version: '2.6' },
+            { engine: 'ruby', version: '2.7' },
+            # Bundler 4 requires newer Git than the canonical images provide.
+            { engine: 'ruby', version: '3.0' },
+            { engine: 'ruby', version: '3.1' },
+          ] => [
+            'telemetry should include complete',
+            'telemetry should not include error',
+            'app gemfile should not include datadog',
+            'app lockfile should not include datadog',
+            'new gemfile should include datadog',
+            'new lockfile should include datadog',
+            'new lockfile should preserve checksum mode',
+            'reported result type should be success',
+          ],
+        },
+      },
+    },
+    { inject: true, injector: 'datadog', packaged: true, reselect: true } => {
+      [{ fixture: 'hot' }, { fixture: 'vendored' }, { fixture: 'deployment' }] => {
+        [
+          { engine: 'ruby', version: '2.6' },
+          { engine: 'ruby', version: '3.4' },
+          { engine: 'ruby', version: '4.0' },
+        ] => [
+          'telemetry should include complete',
+          'telemetry should not include error',
+          'reselection should keep the new gemfile',
+          'reselection should not rewrite the new gemfile',
+          'reselection should keep the new lockfile',
+        ],
+      },
+    },
     { fixture: 'partial', isolated: true, inject: true, injector: 'datadog', packaged: true } => {
       [
         { install: false, command: 'install', env: 'BUNDLE_PATH=vendor/partial' },
@@ -959,8 +1029,28 @@ rescue StandardError
 end
 
 example 'gem nokogiri should have binary resolutions' do |context|
-  lockfile = File.join(context.path, 'datadog.gemfile.lock')
-  File.readlines(lockfile).grep(/^\s{4}nokogiri/).all?(%r{\(.*-.*\)}) rescue nil
+  native = /^ {4}nokogiri \([^)\n]+-[^)\n]+\)$/
+  app = File.readlines(File.join(context.path, 'Gemfile.lock')).map(&:chomp).grep(native)
+  injected = File.readlines(File.join(context.path, 'datadog.gemfile.lock')).map(&:chomp).grep(native)
+
+  # Bundler 4.1 also locks the ruby fallback. Native variants must survive,
+  # but the fallback is not evidence of a source-only resolution.
+  !app.empty? && (app - injected).empty?
+rescue StandardError
+  nil
+end
+
+example 'reselection should keep the new gemfile' do |context|
+  File.binread(File.join(context.path, 'datadog.gemfile')) == File.binread(File.join(context.path, 'selected.gemfile')) rescue nil
+end
+
+# A rewrite with the same content still truncates the file in place first.
+example 'reselection should not rewrite the new gemfile' do |context|
+  File.mtime(File.join(context.path, 'datadog.gemfile')) == File.mtime(File.join(context.path, 'selected.gemfile')) rescue nil
+end
+
+example 'reselection should keep the new lockfile' do |context|
+  File.binread(File.join(context.path, 'datadog.gemfile.lock')) == File.binread(File.join(context.path, 'selected.gemfile.lock')) rescue nil
 end
 
 example 'new gemfile should exist' do |context|
@@ -1039,10 +1129,19 @@ def with_toolchain(*args)
   ['sh', '-c', 'if [ -f /opt/rh/devtoolset-10/enable ]; then . /opt/rh/devtoolset-10/enable; fi; exec "$@"', 'sh', *args]
 end
 
+def package_root(group)
+  runtime = RUNTIMES.fetch(group[:engine]).fetch(group[:version])
+  File.join(runtime.fetch(:packages, "#{INJECTION_DIR}/test/packages"), group[:injector] || 'datadog')
+end
+
 def run(*args, engine: nil, version: nil, arch: nil, title: nil, network: true, isolated: false)
   env = args.first.is_a?(Hash) ? args.shift : {}
 
   runtime = RUNTIMES[engine][version] if engine && version
+  env = runtime.fetch(:env, {}).merge(env) if runtime
+  if runtime && runtime[:rubyopt]
+    env['RUBYOPT'] = [env['RUBYOPT'], runtime[:rubyopt]].compact.join(' ')
+  end
 
   cmd = []
 
@@ -1086,9 +1185,7 @@ def run(*args, engine: nil, version: nil, arch: nil, title: nil, network: true, 
 
     cmd += %W[ --env DD_INTERNAL_RUBY_INJECTOR_LOG_LEVEL ]
 
-    cmd += %W[
-      ghcr.io/datadog/images-rb/engines/#{engine}:#{tag}
-    ]
+    cmd << runtime.fetch(:image, "ghcr.io/datadog/images-rb/engines/#{engine}:#{tag}")
   end
 
   cmd += args
@@ -1170,13 +1267,13 @@ end
 class Context
   attr_reader :telemetry, :path
 
-  def initialize(telemetry: telemetry, path: path)
+  def initialize(telemetry:, path:)
     @telemetry = telemetry
     @path = path
   end
 end
 
-def main(argv)
+def main(argv, fixtures: nil)
   keep = false
   filter = []
 
@@ -1206,6 +1303,7 @@ def main(argv)
   # TODO: matrix should be NOOP-explorable from the command line
 
   rows = matrix.uniq
+  rows = rows.select { |row| fixtures.include?(row[:fixture]) } if fixtures
 
   filter.each do |f|
     rows = rows.select { |e| f.split(',').map { |f| k, v = f.split(':'); e[k.to_sym] == (%w[true false nil].include?(v) ? eval(v) : v) }.reduce(:&) }
@@ -1237,7 +1335,7 @@ def main(argv)
 
       if packaged
         # TODO: reorganise package tree to remove `+0`
-        package_basepath = "#{INJECTION_DIR}/test/packages/#{group[:injector]}"
+        package_basepath = package_root(group)
         package_gem_home = "#{package_basepath}/ruby/#{group[:version]}.0" + (group[:version] == '3.5' ? '+0' : '')
 
         env = { 'BUNDLE_GEMFILE' => "#{package_gem_home}/Gemfile", 'GEM_HOME' => package_gem_home, 'BUNDLE_PATH' => package_basepath, 'BUNDLE_APP_CONFIG' => '/nowhere' }
@@ -1254,6 +1352,15 @@ def main(argv)
 
       Dir.chdir tmp do
         Dir.chdir fixture do
+          if File.file?('setup.rb')
+            pid, status = run 'ruby', 'setup.rb', engine: group[:engine], version: group[:version],
+                              isolated: group[:isolated], network: false, title: 'prepare fixture'
+            if status.exitstatus != 0
+              err << group
+              next
+            end
+          end
+
           if lock
             # ignore fixture config, notably development/frozen which would prevent lock
             env = { 'BUNDLE_APP_CONFIG' => '/nowhere' }
@@ -1294,12 +1401,13 @@ def main(argv)
           env['DD_INTERNAL_RUBY_INJECTOR'] = 'false' unless group[:inject]
 
           # HACK: default to 'datadog' package for stored metadata (version) to be picked up
-          env['DD_INTERNAL_RUBY_INJECTOR_BASEPATH'] = "#{INJECTION_DIR}/test/packages/#{group[:injector] || 'datadog'}"
+          env['DD_INTERNAL_RUBY_INJECTOR_BASEPATH'] = package_root(group)
 
           # test with local resolution by default
           env['DD_INTERNAL_RUBY_INJECTOR_RESOLUTION'] = 'remote' if group[:resolution] == :remote
 
-          env['RUBYOPT'] = "-r#{INJECTION_DIR}/src/injector.rb"
+          env['RUBYOPT'] = "-r#{INJECTION_DIR}/#{group.fetch(:entrypoint, 'src/injector.rb')}"
+          env['EXPECTED_RUBYOPT'] = env['RUBYOPT'] if group[:entrypoint]
 
           network = group[:resolution] == :remote
 
@@ -1309,8 +1417,22 @@ def main(argv)
                               isolated: group[:isolated],
                               network: true,
                               title: 'install fixture with injection'
+                        elsif group[:command] == 'subdirectory'
+                          run env, 'ruby', '-Csub', '../stub.rb',
+                              engine: group[:engine], version: group[:version],
+                              isolated: group[:isolated], network: network, title: 'run fixture from a subdirectory'
+                        elsif group[:command] == 'ruby' || group[:command] == 'load'
+                          # Ruby's exec path starts a fresh VM and can hide stale
+                          # RubyGems state. Exercise setup in the injected VM too.
+                          script = group.fetch(:script, 'stub.rb')
+                          command = group[:command] == 'ruby' ? ['ruby', script] : ['bundle', 'exec', "./#{script}"]
+                          run env, *command,
+                              engine: group[:engine], version: group[:version],
+                              isolated: group[:isolated],
+                              network: network,
+                              title: 'run fixture in injected process'
                         elsif lock
-                          run env, *%W[ bundle exec ruby stub.rb ],
+                          run env, 'bundle', 'exec', 'ruby', group.fetch(:script, 'stub.rb'),
                               engine: group[:engine], version: group[:version],
                               isolated: group[:isolated],
                               network: network,
@@ -1330,6 +1452,44 @@ def main(argv)
 
             err << group
             next
+          end
+
+          if group[:command] == 'install' && File.file?('installed.rb')
+            # Verify the original bundle in a fresh process without injection;
+            # telemetry alone cannot establish where bundle install put gems.
+            installed_env = environment(group).merge('RUBYOPT' => nil)
+            pid, status = run installed_env, 'bundle', 'exec', 'ruby', 'installed.rb',
+                              engine: group[:engine], version: group[:version],
+                              isolated: group[:isolated], network: false, title: 'verify installation destination'
+            if status.exitstatus != 0
+              err << group
+              next
+            end
+          end
+
+          # Select again with the generated Gemfile itself, as a process with
+          # `BUNDLE_GEMFILE` pinned to it but no injector marker does.
+          if group[:reselect] && File.exist?('datadog.gemfile')
+            FileUtils.cp('datadog.gemfile', 'selected.gemfile', preserve: true)
+            FileUtils.cp('datadog.gemfile.lock', 'selected.gemfile.lock')
+            pinned = env.merge('BUNDLE_GEMFILE' => File.expand_path('datadog.gemfile'))
+            2.times do
+              pid, status = run pinned, *%W[ bundle exec ruby stub.rb ],
+                                engine: group[:engine], version: group[:version],
+                                isolated: group[:isolated],
+                                network: network,
+                                title: 'reselect fixture stub'
+              break if status.exitstatus != 0
+            end
+
+            if status.exitstatus != 0
+              puts "╭─────┈┄╌"
+              puts "│ ERR: #{group.inspect} uuid: #{uuid} reselection"
+              puts "╰─────┈┄╌"
+
+              err << group
+              next
+            end
           end
 
           if File.exist? "#{tmp}/forwarder.log"

@@ -87,19 +87,19 @@ module InjectionFailuresTest
       }
 
       [
-        [:original, 'bundler.inject.resolve'],
-        [:injected, 'bundler.inject.resolve'],
-        [:unexpected, 'bundler.inject.resolve'],
-        [:eval, 'bundler.inject.gemfile.eval'],
-        [:append, 'bundler.inject.gemfile.write'],
-        [:lock, 'bundler.inject.lockfile.write'],
-      ].each do |failure, reason|
+        [:original, 'bundler.inject.resolve', 'Bundler::SolveFailure'],
+        [:injected, 'bundler.inject.resolve', 'Bundler::GemNotFound'],
+        [:unexpected, 'bundler.inject.resolve', 'NoMethodError'],
+        [:eval, 'bundler.inject.gemfile.eval', 'Errno::EACCES'],
+        [:append, 'bundler.inject.gemfile.write', 'Errno::EROFS'],
+        [:lock, 'bundler.inject.lockfile.write', 'Errno::ENOSPC'],
+      ].each do |failure, reason, type|
         Bundler.failure = failure
-        TestModules.assert_equal([nil, reason], Injector.call(context))
+        TestModules.assert_equal([nil, reason, type], Injector.call(context))
       end
 
       context[:fs][:target] = File.join(path, 'missing-directory')
-      TestModules.assert_equal([nil, 'fs.write'], Injector.call(context))
+      TestModules.assert_equal([nil, 'fs.write', 'Errno::ENOENT'], Injector.call(context))
 
       # A writable application directory does not make an existing output writable.
       context[:fs][:target] = path
@@ -114,7 +114,7 @@ module InjectionFailuresTest
       descriptors = Dir['/proc/self/fd/*'].length if File.directory?('/proc/self/fd')
 
       3.times do
-        TestModules.assert_equal([nil, 'fs.write'], Injector.call(context).take(2))
+        TestModules.assert_equal([nil, 'fs.write', 'Errno::EISDIR'], Injector.call(context))
         TestModules.assert_equal('false', ENV['DD_INTERNAL_RUBY_INJECTOR'])
         TestModules.assert_equal(false, File.exist?(marker))
         TestModules.assert_equal(descriptors, Dir['/proc/self/fd/*'].length) if descriptors

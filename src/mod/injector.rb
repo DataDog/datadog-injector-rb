@@ -5,6 +5,7 @@ LOG = import 'log'
 CONTEXT = import 'context'
 BUNDLER = import 'bundler'
 REPORT = import 'report'
+MEMFD = import 'memfd'
 
 module Patch
   module Injector
@@ -52,8 +53,17 @@ module Patch
         builder = Bundler::Dsl.new
 
         # Gemfile original contents: read, parse, evaluate
+        #
+        # When @original_gemfile_content is set, the gemfile content is provided
+        # in-memory and eval'd directly, avoiding a filesystem read of
+        # gemfile_path. The gemfile_path is still used for path context
+        # (e.g. relative path resolution in the Gemfile DSL).
         begin
-          builder.eval_gemfile(gemfile_path)
+          if @original_gemfile_content
+            builder.eval_gemfile(gemfile_path, @original_gemfile_content)
+          else
+            builder.eval_gemfile(gemfile_path)
+          end
         rescue StandardError => e
           raise GemfileEvalError.new("Failed to evaluate original gemfile contents", e)
         end
@@ -80,6 +90,17 @@ module Patch
           app_spec_names = app_specs.map { |spec| spec.name }
         rescue StandardError => e
           raise ResolutionError.new("Failed to resolve original gemfile", e)
+        end
+
+        begin
+          sources = original_definition.send(:sources)
+          @cacheable = ENV['DD_INTERNAL_RUBY_INJECTOR_DISABLE_MEMFD'] != 'true' &&
+            original_definition.respond_to?(:gemfiles) &&
+            original_definition.gemfiles.map { |path| File.expand_path(path.to_s) }.uniq == [File.expand_path(gemfile_path.to_s)] &&
+            sources.path_sources.empty? && sources.git_sources.empty?
+          @evaluation = BUNDLER.signature(builder, original_definition) if @cacheable
+        rescue StandardError
+          @cacheable = false
         end
 
         @deps.reject! do |dependency|
@@ -153,31 +174,23 @@ module Patch
           raise ResolutionError.new("Failed to resolve injected gemfile", e)
         end
 
-        # Append injected gem lines to Gemfile on disk
-        #
-        # Like Bundler's own injector, only when there is something to inject:
-        # reselecting with a generated Gemfile finds every gem already there,
-        # and an empty append still adds a blank separator each time.
         begin
-          append_to(gemfile_path, build_gem_lines(@options[:conservative_versioning])) if @deps.any?
-        rescue StandardError => e
-          raise GemfileWriteError.new("Failed to append to gemfile", e)
-        end
-
-        # Dump dependency resolution as a lockfile on disk
-        begin
-          register_package_checksums(package_locked, package_lockfile)
-
-          # Definition#lock changed signature on 2.5.6
-          # - https://github.com/ruby/rubygems/commit/2e282343a88db4373bbecead5ece293b5802526c
-          # - https://github.com/ruby/rubygems/commit/7f801a3ff424ac6ac91f68ad988df5b78cebf99b
-          if Gem::Requirement.new('< 2.5.6').satisfied_by? Gem::Version.new(Bundler::VERSION)
-            @definition.lock(lockfile_path)
-          else
-            @definition.lock
+          @captured_gemfile_content = @original_gemfile_content
+          if @deps.any?
+            gem_lines = build_gem_lines(@options[:conservative_versioning])
+            @captured_gemfile_content += "\n" + gem_lines + "\n"
           end
         rescue StandardError => e
-          raise LockfileWriteError.new("Failed to write new lockfile", e)
+          raise GemfileWriteError.new("Failed to build patched gemfile content", e)
+        end
+
+        begin
+          register_package_checksums(package_locked, package_lockfile)
+          content = @definition.to_lock
+          content += "\n" unless content.end_with?("\n")
+          @captured_lockfile_content = content
+        rescue StandardError => e
+          raise LockfileWriteError.new("Failed to generate lockfile content", e)
         end
 
         # Invalidate Bundler.definition
@@ -254,7 +267,7 @@ class Err
 end
 
 class << self
-  def call(context)
+  def call(context, cached_payload = nil)
     # Recheck at the mutation boundary as well as reporting the boot facts
     # through the context guard. Direct callers must not replace live state.
     boot = CONTEXT.boot
@@ -263,7 +276,24 @@ class << self
       raise 'Bundler selection cannot be replaced in this process'
     end
 
-    LOG.info { "injector:call context:#{context}" }
+    prepare(context, cached_payload)
+  end
+
+  def prepare(context, cached_payload)
+    inherited = ENV['DD_INTERNAL_RUBY_INJECTOR'] == 'false' && ENV['DD_INTERNAL_RUBY_INJECTOR_BUNDLE'] == 'true'
+    descriptor = ENV['DD_INTERNAL_RUBY_INJECTOR_MEMFD']
+    legacy = inherited && !ENV.key?('DD_INTERNAL_RUBY_INJECTOR_ORIGINAL_ENABLED')
+    # Restoration also refreshes discovery paths; retain the selected loader first.
+    BUNDLER.send(:require!) if BUNDLER.restoration_pending? || BUNDLER.session?
+    BUNDLER.deactivate! if BUNDLER.session?
+    BUNDLER.restore_environment!
+    if inherited
+      %w[BUNDLE MEMFD PATCH].each { |name| ENV.delete('DD_INTERNAL_RUBY_INJECTOR_' + name) }
+      ENV.delete('DD_INTERNAL_RUBY_INJECTOR') if legacy && ENV['DD_INTERNAL_RUBY_INJECTOR'] == 'false'
+      cached_payload ||= cached_bundle(context, descriptor)
+    end
+    return activate(cached_payload, context, true) if cached_payload
+    LOG.info { 'injector:call' }
 
     # TODO: check if nested injection (maybe very early too)
     # TODO: check if injection already performed
@@ -272,7 +302,7 @@ class << self
     package_lockfile = context[:inject][:ruby][:package][:lockfile]
 
     # TODO: capture stdout+stderr
-    gemfile, err, msg, cause, error_type = CONTEXT.isolate do
+    gemfile, original_gemfile_content, original_lockfile_content, gemfile_content, lockfile_content, err, msg, cause, error_type, cacheable, evaluation = CONTEXT.isolate do
       # Select Bundler before replacing discovery paths: its installed version
       # need not be RubyGems' default, nor live in the app or injector bundle.
       BUNDLER.send(:require!)
@@ -283,29 +313,19 @@ class << self
       app_gemfile  = context[:bundler][:gemfile]
       app_lockfile = context[:bundler][:lockfile]
 
-      # determine output paths
-      out = context[:fs][:target]
-
-      # TODO: hash path + content to detect changes
-      datadog_gemfile  = File.join(out, 'datadog.gemfile')
-      datadog_lockfile = File.join(out, 'datadog.gemfile.lock')
+      # Read original gemfile content into memory
+      begin
+        raise TypeError, 'No Gemfile selected' unless app_gemfile
+        raise TypeError, 'No lockfile selected' unless app_lockfile
+        original_gemfile_content = MEMFD.file_content(app_gemfile).force_encoding('UTF-8')
+        original_lockfile_content = MEMFD.file_content(app_lockfile)
+      rescue StandardError => e
+        next resolution_failure('fs.read', e)
+      end
 
       # TODO: this could be gathered in context
       # list gems packaged for injection
       package_locked = Bundler::LockfileParser.new(Bundler.read_file(package_lockfile))
-
-      begin
-        # A process selecting with the generated Gemfile itself would truncate
-        # it while other processes read it. Injection leaves it untouched when
-        # nothing is missing.
-        unless app_gemfile.to_s == datadog_gemfile
-          File.write(datadog_gemfile, File.read(app_gemfile))
-          File.write(datadog_lockfile, File.read(app_lockfile))
-        end
-      rescue StandardError => e
-        # Return through the isolation envelope, rather than unwinding the child process.
-        next failure('fs.write', e)
-      end
 
       gems = package_locked.specs.map { |spec| Bundler::Dependency.new(spec.name, spec.version.to_s, options_for(spec)) }.uniq
 
@@ -313,33 +333,47 @@ class << self
       injector = Bundler::Injector.new(gems)
       injector.singleton_class.prepend(Patch::Injector)
 
+      # Enable in-memory mode: pass original gemfile content so that inject
+      # captures patched gemfile and lockfile content without filesystem writes.
+      # The app_gemfile path is still used for DSL path context (relative path
+      # resolution etc.) and the app_lockfile is read from disk during
+      # resolution by Definition.initialize via Bundler.read_file.
+      injector.instance_variable_set(:@original_gemfile_content, original_gemfile_content)
+
       begin
         injector.inject(
-          Pathname.new(datadog_gemfile),
-          Pathname.new(datadog_lockfile),
+          Pathname.new(app_gemfile),
+          Pathname.new(app_lockfile),
           package_locked,
           package_lockfile
         )
 
-        [datadog_gemfile, nil]
+        [
+          app_gemfile.to_s,
+          original_gemfile_content,
+          original_lockfile_content,
+          injector.instance_variable_get(:@captured_gemfile_content),
+          injector.instance_variable_get(:@captured_lockfile_content),
+          nil, nil, nil, nil,
+          injector.instance_variable_get(:@cacheable),
+          injector.instance_variable_get(:@evaluation)
+        ] #: bundle_resolution_success
       rescue Patch::Injector::GemfileEvalError => e
-        failure('bundler.inject.gemfile.eval', e)
+        resolution_failure('bundler.inject.gemfile.eval', e)
       rescue Patch::Injector::GemfileInjectError => e
-        failure('bundler.inject.gemfile.inject', e)
+        resolution_failure('bundler.inject.gemfile.inject', e)
       rescue Patch::Injector::ResolutionError => e
-        failure('bundler.inject.resolve', e)
+        resolution_failure('bundler.inject.resolve', e)
       rescue Patch::Injector::GemfileWriteError => e
-        failure('bundler.inject.gemfile.write', e)
+        resolution_failure('bundler.inject.gemfile.write', e)
       rescue Patch::Injector::LockfileWriteError => e
-        failure('bundler.inject.lockfile.write', e)
+        resolution_failure('bundler.inject.lockfile.write', e)
       rescue Patch::Injector::InjectionError => e
-        failure('bundler.inject', e)
+        resolution_failure('bundler.inject', e)
       rescue StandardError => e
-        failure('bundler.inject.unknown', e)
+        resolution_failure('bundler.inject.unknown', e)
       end
     end
-
-    ENV['DD_INTERNAL_RUBY_INJECTOR'] = 'false'
 
     if err
       LOG.debug { "injector:error code:#{err} msg:#{msg.inspect} cause:#{cause.inspect}"}
@@ -348,88 +382,74 @@ class << self
 
     return [false, nil] unless gemfile
 
-    # Detect vendored or deployment mode.
-    #
-    # Vendored mode: BUNDLE_PATH is set (via env, .bundle/config, etc.),
-    # causing Bundler to install and load gems from that specific directory
-    # rather than the system gem path. This is the general case.
-    #
-    # Deployment mode: BUNDLE_DEPLOYMENT is set, which implies vendored mode
-    # (Bundler defaults BUNDLE_PATH to "vendor/bundle") and additionally
-    # freezes the Gemfile and lockfile.
-    #
-    # Vendored is checked last so it takes precedence: when both are set,
-    # the explicit BUNDLE_PATH matters more than the deployment default.
-    mode = :deployment if context[:bundler][:deployment]
-    mode = :vendored if context[:bundler][:settings][:path]
+    payload = {
+      :gemfile_path => File.expand_path(gemfile.to_s),
+      :lockfile_path => File.expand_path(context[:bundler][:lockfile].to_s),
+      :gemfile_content => gemfile_content,
+      :lockfile_content => lockfile_content,
+      :original_gemfile_content => original_gemfile_content,
+      :original_lockfile_content => original_lockfile_content,
+      :context => '',
+      :evaluation => evaluation || '',
+    } #: bundle_payload
 
-    # In vendored or deployment mode, Bundler restricts gem loading to the
-    # bundle path. The injected gems live in the package gem home, not in
-    # the app's bundle path, so we must:
-    #
-    # 1. Set GEM_PATH to include both the package gem home (where injected
-    #    gems are installed) and the app's bundle path (where app gems are
-    #    installed), so RubyGems can find gems from both locations.
-    #
-    # 2. Set GEM_HOME to the app's bundle path so that any gem installation
-    #    goes to the expected location.
-    #
-    # 3. Patch Bundler settings (via BUNDLER.patch!) to neutralize the
-    #    deployment flag and the path setting, preventing Bundler from
-    #    complaining about gemfile/lockfile changes or restricting gem
-    #    activation to only the bundle path. See bundler.rb patch! for
-    #    details on what gets patched.
-    #
-    # 4. Persist the mode and paths in DD_INTERNAL_RUBY_INJECTOR_PATCH so
-    #    that child processes (e.g. via `bundle exec`) can re-apply the
-    #    patch. See main.rb's re-entry path.
-    if mode == :deployment || mode == :vendored
-      # Keep the same Bundler discoverable to RubyGems' executable wrapper.
-      BUNDLER.send(:require!)
-      bundler_gem_home = Gem.loaded_specs.fetch('bundler').base_dir
-      app_bundle_path = context[:bundler][:bundle_path]
-
-      ENV['DD_INTERNAL_RUBY_INJECTOR_PATCH'] = "mode=#{mode},path=#{package_gem_home}:#{app_bundle_path}"
-
-      # Reset RubyGems' in-memory path state so gems from both locations are
-      # discoverable in the current process. Gem.paths= calls clear_paths and
-      # builds a new PathSupport from ENV.to_hash merged with the given hash.
-      # PathSupport#split_gem_path splits GEM_PATH, appends GEM_HOME, and
-      # deduplicates. Note: Gem.paths= does NOT modify ENV — it only sets
-      # the in-memory @paths and updates Gem::Specification.dirs.
-      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{app_bundle_path}:#{bundler_gem_home}" }
-
-      # Persist the fully resolved Gem.path to ENV for child processes.
-      # Gem.path may include additional entries beyond what we explicitly set
-      # (e.g. the current GEM_HOME appended by PathSupport), so we read it
-      # back rather than recomputing it.
-      ENV['GEM_PATH'] = Gem.path.join(File::PATH_SEPARATOR)
-
-      # Export the home for child VMs and refresh this VM before the Bundler
-      # patch derives its bundle path from Gem.dir.
-      ENV['GEM_HOME'] = app_bundle_path
-      Gem.paths = { 'GEM_HOME' => ENV['GEM_HOME'], 'GEM_PATH' => ENV['GEM_PATH'] }
-
-      BUNDLER.patch!
+    ENV.delete('DD_INTERNAL_RUBY_INJECTOR_GEMFILE_CONTENT')
+    ENV.delete('DD_INTERNAL_RUBY_INJECTOR_LOCKFILE_CONTENT')
+    if cacheable
+      begin
+        payload[:context] = BUNDLER.fingerprint(context)
+        MEMFD.create(payload)
+      rescue StandardError => e
+        MEMFD.close!
+        LOG.debug { "injector:cache fingerprint unavailable type:#{e.class}" }
+      end
+      if (error = MEMFD.error)
+        LOG.debug { "injector:memfd unavailable exc:#{error.class}:#{error.message}" }
+      end
     else
-      # Non-vendored mode: Bundler uses system gems (no BUNDLE_PATH set),
-      # so we only need to prepend the package gem home to the existing
-      # GEM_PATH. No GEM_HOME override is needed (system default is fine),
-      # and no Bundler settings patch is needed since there are no
-      # deployment/path restrictions to neutralize.
-      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{Gem.path.join(File::PATH_SEPARATOR)}" }
-      ENV['GEM_PATH'] = Gem.path.join(File::PATH_SEPARATOR)
+      MEMFD.close!
+      LOG.debug { 'injector:memfd disabled for additional Gemfiles or mutable sources' }
     end
 
-    ENV['BUNDLE_GEMFILE'] = gemfile
-    # Gem.paths refreshes can run post_reset hooks which read the old definition.
-    # Invalidate after those lookups, before the caller consumes the new bundle.
-    if Object.const_defined?(:Bundler) && !Object.autoload?(:Bundler) && Bundler.respond_to?(:reset_paths!)
-      Bundler.reset_paths!
-    end
+    activate(payload, context)
+  rescue Exception
+    BUNDLER.deactivate! if BUNDLER.session?
+    MEMFD.close!
+    raise
+  end
+  private :prepare
 
+  def activate(payload, context, cached = false)
+    BUNDLER.activate(payload, context, cached)
     [true, nil]
   end
+
+  def cached_bundle(context, descriptor)
+    payload = MEMFD.read(descriptor, true)
+    unless payload
+      if (error = MEMFD.error)
+        LOG.info { "inject:cache miss exc:#{error.class}:#{error.message}" }
+      end
+      return
+    end
+
+    unless MEMFD.matches?(payload, context[:bundler][:gemfile], context[:bundler][:lockfile], BUNDLER.fingerprint(context))
+      LOG.info { 'inject:cache miss reason:bundle_mismatch' }
+      MEMFD.close!
+      return
+    end
+    unless payload[:evaluation] == BUNDLER.evaluation(context)
+      LOG.info { 'inject:cache miss reason:evaluation_mismatch' }
+      MEMFD.close!
+      return
+    end
+    payload
+  rescue StandardError => error
+    MEMFD.close!
+    LOG.info { "inject:cache miss reason:validation_unavailable type:#{error.class}" }
+    nil
+  end
+  private :cached_bundle
 
   def options_for(spec)
     # @type var options: Hash[String, bool | String]
@@ -445,6 +465,12 @@ class << self
     [nil, error.code, error.message, error.cause, type]
   end
   private :failure
+
+  def resolution_failure(reason, exception)
+    _, code, message, cause, type = failure(reason, exception)
+    [nil, nil, nil, nil, nil, code, message, cause, type, false, nil]
+  end
+  private :resolution_failure
 
   def original_exception(exception)
     exception.is_a?(Patch::Injector::InjectionError) ? exception.cause : exception

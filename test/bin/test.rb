@@ -6,7 +6,7 @@ INJECTION_DIR = File.expand_path(File.join(__dir__, '..', '..'))
 #   for ruby:1.8..3.4 jruby:9.2..9.4
 #     telemetry should include start
 #     injection should abort
-#     abort reason should include bundler.unbundled
+#     abort reason should include bundler.unbundled.gemfile
 #
 # for fixture:deployment fixture:hot,env:BUNDLER_DEPLOYMENT=true
 #   for ruby:1.8..3.4 jruby:9.2..9.4
@@ -132,7 +132,7 @@ SUITE = [
       'telemetry should include metadata.tracer_version',
       'telemetry should include start',
       'injection should abort',
-      'abort reason should include bundler.unbundled',
+      'abort reason should include bundler.unbundled.gemfile',
       'telemetry start should not include result report',
       'telemetry conclusion should include result report',
       'reported result type should be abort',
@@ -375,11 +375,11 @@ SUITE = [
           'telemetry should include complete',
           'app gemfile should not include datadog',
           'app lockfile should not include datadog',
-          'new gemfile should exist',
-          'new lockfile should exist',
-          'new gemfile should include datadog',
-          'new lockfile should include datadog',
-          'new lockfile should preserve checksum mode',
+          'virtual gemfile should be available',
+          'virtual lockfile should be available',
+          'virtual gemfile should include datadog',
+          'virtual lockfile should include datadog',
+          'virtual lockfile should preserve checksum mode',
           'gem datadog should have require option',
           'telemetry start should not include result report',
           'telemetry conclusion should include result report',
@@ -399,12 +399,12 @@ SUITE = [
           'telemetry should include complete',
           'app gemfile should not include datadog',
           'app lockfile should not include datadog',
-          'new gemfile should exist',
-          'new lockfile should exist',
-          'new gemfile should include datadog',
-          'new lockfile should include datadog',
-          'new lockfile should preserve checksum mode',
-          'new lockfile should have complete checksums',
+          'virtual gemfile should be available',
+          'virtual lockfile should be available',
+          'virtual gemfile should include datadog',
+          'virtual lockfile should include datadog',
+          'virtual lockfile should preserve checksum mode',
+          'virtual lockfile should have complete checksums',
           'gem datadog should have require option',
           'telemetry start should not include result report',
           'telemetry conclusion should include result report',
@@ -428,10 +428,12 @@ SUITE = [
         'telemetry should include complete',
         'app gemfile should not include datadog',
         'app lockfile should not include datadog',
-        'new gemfile should exist',
-        'new lockfile should exist',
-        'new gemfile should include datadog',
-        'new lockfile should include datadog',
+        'virtual gemfile should be available',
+        'virtual lockfile should be available',
+        'virtual gemfile should include datadog',
+        'virtual lockfile should include datadog',
+        'gemfile should be patched in memory',
+        'lockfile should be patched in memory',
         'gem datadog should have require option',
         'telemetry start should not include result report',
         'telemetry conclusion should include result report',
@@ -454,13 +456,197 @@ SUITE = [
         'telemetry should include complete',
         'app gemfile should not include datadog',
         'app lockfile should not include datadog',
-        'new gemfile should exist',
-        'new lockfile should exist',
-        'new gemfile should include datadog',
-        'new lockfile should include datadog',
+        'virtual gemfile should be available',
+        'virtual lockfile should be available',
+        'virtual gemfile should include datadog',
+        'virtual lockfile should include datadog',
+        'gemfile should be patched in memory',
+        'lockfile should be patched in memory',
         'gem datadog should have require option',
+        'memfd should be sealed',
+        'memfd should be reused',
+        'payload content should not be stored in environment',
+        'generated bundle files should not exist',
         'telemetry start should not include result report',
         'telemetry conclusion should include result report',
+        'reported result type should be success',
+      ],
+    },
+    [{ fixture: 'hot', env: 'DD_INTERNAL_RUBY_INJECTOR_DISABLE_MEMFD=true', inject: true, injector: 'datadog', memfd: 'fallback', packaged: true }, { fixture: 'vendored', env: 'DD_INTERNAL_RUBY_INJECTOR_DISABLE_MEMFD=true', inject: true, injector: 'datadog', memfd: 'fallback', packaged: true }] => {
+      [
+        { engine: 'ruby', version: '2.6' },
+        { engine: 'ruby', version: '3.4' },
+      ] => [
+        'telemetry should include complete',
+        'gemfile should be patched in memory',
+        'lockfile should be patched in memory',
+        'datadog should be loaded after fallback',
+        'missing memfd should re-resolve',
+        'child should resolve the expected graph',
+        'child should load datadog',
+        'vendored Gem.dir should match GEM_HOME',
+        'payload content should not be stored in environment',
+        'reported result type should be success',
+      ],
+    },
+    { fixture: 'hot', inject: true, injector: 'datadog', launch: 'direct-setup', packaged: true } => {
+      [
+        { engine: 'ruby', version: '2.6' },
+        { engine: 'ruby', version: '3.4' },
+      ] => [
+        'telemetry should include complete',
+        'datadog should be loaded after fallback',
+        'datadog instrumentation should be required',
+        'memfd should be sealed',
+        'bundler setup should not remain eager',
+        'reported result type should be success',
+      ],
+    },
+    [{ fixture: 'hot' }, { fixture: 'vendored' }] => {
+      { inject: true, injector: 'datadog', launch: 'native-entrypoint', packaged: true } => {
+        [{ startup: 'exec' }, { startup: 'load' }, { startup: 'forced-exec' }] => {
+          [
+            { engine: 'ruby', version: '2.6' },
+            { engine: 'ruby', version: '2.7' },
+            { engine: 'ruby', version: '3.4' },
+          ] => [
+            'telemetry should include complete',
+            'native entrypoint should exercise the selected launch path',
+            'child should resolve the expected graph',
+            'child should load datadog',
+            'memfd should be close-on-exec',
+            'bundler setup should not remain eager',
+            'telemetry should not include error',
+            'reported result type should be success',
+          ],
+        },
+      },
+    },
+    { fixture: 'hot', inject: true, injector: 'datadog', launch: 'gemdeps', packaged: true } => {
+      [
+        { engine: 'ruby', version: '3.4', env: ['RUBYGEMS_GEMDEPS=-', 'BUNDLE_GEMFILE=gem.deps.rb'] },
+        { engine: 'ruby', version: '3.4', env: ['RUBYGEMS_GEMDEPS=gem.deps.rb', 'BUNDLE_GEMFILE=gem.deps.rb'] },
+      ] => [
+        'telemetry should include complete',
+        'datadog should be loaded after fallback',
+        'datadog instrumentation should be required',
+        'memfd should be sealed',
+        'bundler setup should not remain eager',
+        'RubyGems gemdeps should select its dependency file',
+        'reported result type should be success',
+      ],
+    },
+    { fixture: 'hot', inject: true, injector: 'datadog', launch: 'gemdeps-precedence', packaged: true, env: 'RUBYGEMS_GEMDEPS=-' } => {
+      [
+        { dependency_files: 'both', startup: 'bundler' },
+        { dependency_files: 'both', startup: 'gemdeps' },
+        { dependency_files: 'both', startup: 'bundler', env: 'RUBYGEMS_GEMDEPS=gem.deps.rb' },
+        { dependency_files: 'both', startup: 'gemdeps', env: 'RUBYGEMS_GEMDEPS=gem.deps.rb' },
+        { dependency_files: 'gemdeps', startup: 'gemdeps' },
+        { dependency_files: 'gemdeps', startup: 'bundler' },
+      ] => {
+        [{ engine: 'ruby', version: '2.6' }, { engine: 'ruby', version: '3.4' }] => [
+          'injection should abort',
+          'abort reason should include bundler.gemdeps',
+          'gemdeps boot mode should preserve its dependency file',
+          'gemdeps boot mode should preserve instrumentation eligibility',
+          'telemetry should not include error',
+          'reported result type should be abort',
+        ],
+      },
+      [
+        { dependency_files: 'gemfile', startup: 'bundler' },
+        { dependency_files: 'gemfile', startup: 'gemdeps' },
+        { dependency_files: 'both', startup: 'bundler', env: 'BUNDLE_GEMFILE=gem.deps.rb' },
+        { dependency_files: 'both', startup: 'gemdeps', env: 'BUNDLE_GEMFILE=gem.deps.rb' },
+      ] => {
+        [{ engine: 'ruby', version: '2.6' }, { engine: 'ruby', version: '3.4' }] => [
+          'telemetry should include complete',
+          'gemdeps boot mode should preserve its dependency file',
+          'gemdeps boot mode should preserve instrumentation eligibility',
+          'telemetry should not include error',
+          'reported result type should be success',
+        ],
+      },
+    },
+    { fixture: 'hot', inject: true, injector: 'datadog', launch: 'inline', packaged: true } => {
+      [
+        { engine: 'ruby', version: '3.4' },
+      ] => [
+        'telemetry should include complete',
+        'inline definition should remain separate',
+        'reported result type should be success',
+      ],
+    },
+    { fixture: 'hot', inject: true, injector: 'datadog', launch: 'log-context', packaged: true } => {
+      { engine: 'ruby', version: '3.4' } => [
+        'configuration credentials should not appear in logs',
+        'reported result type should be success',
+      ],
+    },
+    [{ fixture: 'hot', inject: true, injector: 'datadog', launch: 'child', packaged: true }, { fixture: 'vendored', inject: true, injector: 'datadog', launch: 'child', packaged: true }] => {
+      { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=cache-hit' } => [
+        'telemetry should include complete',
+        'memfd should be reused',
+        'child should resolve the expected graph',
+        'child should load datadog',
+        'memfd should be sealed',
+        'memfd should be close-on-exec',
+        'vendored Gem.dir should match GEM_HOME',
+        'bundler setup should not remain eager',
+        'reported result type should be success',
+      ],
+      [
+        { engine: 'ruby', version: '2.6', env: 'DD_TEST_BUNDLE_CHILD=plain' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=plain' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=nested-bundle-exec' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=close-others' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=invalid-descriptor' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=cache-disabled' },
+        { engine: 'ruby', version: '2.6', env: 'DD_TEST_BUNDLE_CHILD=original-env' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=original-env' },
+        { engine: 'ruby', version: '4.0', env: 'DD_TEST_BUNDLE_CHILD=original-env' },
+        { engine: 'ruby', version: '2.6', env: 'DD_TEST_BUNDLE_CHILD=reset-child' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=reset-child' },
+        { engine: 'ruby', version: '4.0', env: 'DD_TEST_BUNDLE_CHILD=reset-child' },
+      ] => [
+        'telemetry should include complete',
+        'bundle child should re-resolve',
+        'child should resolve the expected graph',
+        'child should load datadog',
+        'memfd should be sealed',
+        'memfd should be close-on-exec',
+        'vendored Gem.dir should match GEM_HOME',
+        'bundler setup should not remain eager',
+        'reported result type should be success',
+      ],
+    },
+    { fixture: 'hot', inject: true, injector: 'datadog', launch: 'child', packaged: true } => {
+      { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=context-path' } => [
+        'telemetry should include complete',
+        'bundle child should re-resolve',
+        'child should resolve the expected graph',
+        'changed bundle path should use the installed app graph',
+        'child should load datadog',
+        'memfd should be sealed',
+        'memfd should be close-on-exec',
+        'vendored Gem.dir should match GEM_HOME',
+        'bundler setup should not remain eager',
+        'reported result type should be success',
+      ],
+    },
+    { fixture: 'hot', inject: true, injector: 'datadog', launch: 'unbundled-child', packaged: true } => {
+      [
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=unbundled' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=unbundled-hash' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=unbundled-block' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=unbundled-inplace' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_BUNDLE_CHILD=unbundled-away' },
+      ] => [
+        'telemetry should include complete',
+        'unbundled child should not inherit virtual bundle',
+        'unbundled child should close memfd',
+        'unbundled child should report explicit environment abort',
         'reported result type should be success',
       ],
     },
@@ -480,10 +666,12 @@ SUITE = [
         'telemetry should include complete',
         'app gemfile should not include datadog',
         'app lockfile should not include datadog',
-        'new gemfile should exist',
-        'new lockfile should exist',
-        'new gemfile should include datadog',
-        'new lockfile should include datadog',
+        'virtual gemfile should be available',
+        'virtual lockfile should be available',
+        'virtual gemfile should include datadog',
+        'virtual lockfile should include datadog',
+        'gemfile should be patched in memory',
+        'lockfile should be patched in memory',
         'gem datadog should have require option',
         'telemetry start should not include result report',
         'telemetry conclusion should include result report',
@@ -506,10 +694,12 @@ SUITE = [
         'telemetry should include complete',
         'app gemfile should not include datadog',
         'app lockfile should not include datadog',
-        'new gemfile should exist',
-        'new lockfile should exist',
-        'new gemfile should include datadog',
-        'new lockfile should include datadog',
+        'virtual gemfile should be available',
+        'virtual lockfile should be available',
+        'virtual gemfile should include datadog',
+        'virtual lockfile should include datadog',
+        'gemfile should be patched in memory',
+        'lockfile should be patched in memory',
         'gem datadog should have require option',
         'telemetry start should not include result report',
         'telemetry conclusion should include result report',
@@ -532,10 +722,12 @@ SUITE = [
         'telemetry should include complete',
         'app gemfile should not include datadog',
         'app lockfile should not include datadog',
-        'new gemfile should exist',
-        'new lockfile should exist',
-        'new gemfile should include datadog',
-        'new lockfile should include datadog',
+        'virtual gemfile should be available',
+        'virtual lockfile should be available',
+        'virtual gemfile should include datadog',
+        'virtual lockfile should include datadog',
+        'gemfile should be patched in memory',
+        'lockfile should be patched in memory',
         'gem datadog should have require option',
         'telemetry start should not include result report',
         'telemetry conclusion should include result report',
@@ -573,9 +765,9 @@ SUITE = [
             'telemetry should not include error',
             'app gemfile should not include datadog',
             'app lockfile should not include datadog',
-            'new gemfile should include datadog',
-            'new lockfile should include datadog',
-            'new lockfile should preserve checksum mode',
+            'virtual gemfile should include datadog',
+            'virtual lockfile should include datadog',
+            'virtual lockfile should preserve checksum mode',
             'reported result type should be success',
           ],
         },
@@ -590,9 +782,9 @@ SUITE = [
         ] => [
           'telemetry should include complete',
           'telemetry should not include error',
-          'reselection should keep the new gemfile',
-          'reselection should not rewrite the new gemfile',
-          'reselection should keep the new lockfile',
+          'reselection should keep the selected gemfile',
+          'reselection should not rewrite the selected gemfile',
+          'reselection should keep the selected lockfile',
         ],
       },
     },
@@ -612,11 +804,12 @@ SUITE = [
           'telemetry should not include error',
           'app gemfile should not include datadog',
           'app lockfile should not include datadog',
-          'new gemfile should exist',
-          'new lockfile should exist',
-          'new gemfile should include datadog',
-          'new lockfile should include datadog',
+          'virtual gemfile should be available',
+          'virtual lockfile should be available',
+          'virtual gemfile should include datadog',
+          'virtual lockfile should include datadog',
           'gem datadog should have require option',
+          'generated bundle files should not exist',
           'telemetry start should not include result report',
           'telemetry conclusion should include result report',
           'reported result type should be success',
@@ -628,7 +821,8 @@ SUITE = [
         'telemetry should include metadata.tracer_version',
         'telemetry should include complete',
         'telemetry should not include error',
-        'new gemfile should include did_you_mean',
+        'virtual gemfile should include did_you_mean',
+        'generated bundle files should not exist',
         'telemetry start should not include result report',
         'telemetry conclusion should include result report',
         'reported result type should be success',
@@ -651,10 +845,12 @@ SUITE = [
           'telemetry should include complete',
           'app gemfile should not include datadog',
           'app lockfile should not include datadog',
-          'new gemfile should exist',
-          'new lockfile should exist',
-          'new gemfile should include datadog',
-          'new lockfile should include datadog',
+          'virtual gemfile should be available',
+          'virtual lockfile should be available',
+          'virtual gemfile should include datadog',
+          'virtual lockfile should include datadog',
+          'gemfile should be patched in memory',
+          'lockfile should be patched in memory',
           'gem datadog should have require option',
           'gem nokogiri should have binary resolutions',
           'telemetry start should not include result report',
@@ -666,10 +862,12 @@ SUITE = [
           'telemetry should include complete',
           'app gemfile should not include datadog',
           'app lockfile should not include datadog',
-          'new gemfile should exist',
-          'new lockfile should exist',
-          'new gemfile should include datadog',
-          'new lockfile should include datadog',
+          'virtual gemfile should be available',
+          'virtual lockfile should be available',
+          'virtual gemfile should include datadog',
+          'virtual lockfile should include datadog',
+          'gemfile should be patched in memory',
+          'lockfile should be patched in memory',
           'gem datadog should have require option',
           'gem ffi should have version from app',
           'telemetry start should not include result report',
@@ -689,16 +887,19 @@ SUITE = [
           'telemetry start should not include result report',
           'telemetry conclusion should include result report',
           'reported result type should be error',
+          'telemetry should not include complete',
         ],
         { fixture: 'group' } => [
           'telemetry should include metadata.tracer_version',
           'telemetry should include complete',
           'app gemfile should not include datadog',
           'app lockfile should not include datadog',
-          'new gemfile should exist',
-          'new lockfile should exist',
-          'new gemfile should include datadog',
-          'new lockfile should include datadog',
+          'virtual gemfile should be available',
+          'virtual lockfile should be available',
+          'virtual gemfile should include datadog',
+          'virtual lockfile should include datadog',
+          'gemfile should be patched in memory',
+          'lockfile should be patched in memory',
           'gem datadog should have require option',
           'gem ffi should have version from app',
           'telemetry start should not include result report',
@@ -711,12 +912,12 @@ SUITE = [
           'telemetry should not include error',
           'app gemfile should not include datadog',
           'app lockfile should not include datadog',
-          'new gemfile should exist',
-          'new lockfile should exist',
-          'new gemfile should include datadog',
-          'new lockfile should include datadog',
+          'virtual gemfile should be available',
+          'virtual lockfile should be available',
+          'virtual gemfile should include datadog',
+          'virtual lockfile should include datadog',
           'gem datadog should have require option',
-          'new gemfile should not include transitive gems',
+          'virtual gemfile should not include transitive gems',
           'transitive gems should have versions from app',
           'telemetry start should not include result report',
           'telemetry conclusion should include result report',
@@ -731,8 +932,8 @@ SUITE = [
         'telemetry should not include error',
         'app gemfile should include datadog',
         'app lockfile should include datadog',
-        'new gemfile should include one datadog',
-        'new lockfile should include datadog',
+        'virtual gemfile should include one datadog',
+        'virtual lockfile should include datadog',
         'gem datadog should not have require option',
         'gem datadog should have version from app',
         'telemetry start should not include result report',
@@ -745,8 +946,8 @@ SUITE = [
         'telemetry should not include error',
         'app gemfile should not include datadog',
         'app lockfile should include datadog',
-        'new gemfile should include one datadog',
-        'new lockfile should include datadog',
+        'virtual gemfile should include one datadog',
+        'virtual lockfile should include datadog',
         'gem datadog should have require option',
         'gem datadog should have version from app',
         'telemetry start should not include result report',
@@ -827,8 +1028,12 @@ example 'abort reason should include bundler.deployment' do |context|
   context.telemetry.any? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.abort' && p['tags'].include?('reason:bundler.deployment') } }
 end
 
-example 'abort reason should include bundler.unbundled' do |context|
-  context.telemetry.any? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.abort' && p['tags'].include?('reason:bundler.unbundled') } }
+example 'abort reason should include bundler.unbundled.gemfile' do |context|
+  context.telemetry.any? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.abort' && p['tags'].include?('reason:bundler.unbundled.gemfile') } }
+end
+
+example 'abort reason should include bundler.gemdeps' do |context|
+  context.telemetry.any? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.abort' && p['tags'].include?('reason:bundler.gemdeps') } }
 end
 
 example 'abort reason should include bundler.unlocked' do |context|
@@ -857,10 +1062,6 @@ end
 
 example 'reported result type should be success' do |context|
   context.telemetry.any? { |e| e['points'].any? { |p| e['metadata']['result'] == 'success' } }
-end
-
-example 'reported result type should be skip' do |context|
-  context.telemetry.any? { |e| e['points'].any? { |p| e['metadata']['result'] == 'skip' } }
 end
 
 example 'reported result type should be abort' do |context|
@@ -917,6 +1118,12 @@ example 'telemetry should not include error' do |context|
   context.telemetry.none? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.error' } }
 end
 
+# Children of a failed injection, such as the process `bundle exec` starts, must
+# not take the inherited marker for a completed one and report cached success.
+example 'telemetry should not include complete' do |context|
+  context.telemetry.none? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.complete' } }
+end
+
 example 'error reason should include bundler.inject.resolve' do |context|
   context.telemetry.any? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.error' && p['tags'].include?('reason:bundler.inject.resolve') } }
 end
@@ -946,121 +1153,85 @@ example 'app lockfile should include datadog' do |context|
   File.readlines(lockfile).grep(/^\s{4}datadog \(/).one? rescue nil
 end
 
-example 'new gemfile should include datadog' do |context|
-  gemfile = File.join(context.path, 'datadog.gemfile')
-  File.read(gemfile).include?('gem "datadog"') rescue nil
+example 'virtual gemfile should include datadog' do |context|
+  context.stdout.include?('injector-probe:gemfile_datadog=true')
 end
 
-example 'new gemfile should include one datadog' do |context|
-  gemfile = File.join(context.path, 'datadog.gemfile')
-  File.readlines(gemfile).grep(/^gem ["']datadog["']/).one? rescue nil
+example 'virtual lockfile should include datadog' do |context|
+  context.stdout.include?('injector-probe:lockfile_datadog=true')
 end
 
-example 'new lockfile should include datadog' do |context|
-  lockfile = File.join(context.path, 'datadog.gemfile.lock')
-  File.read(lockfile).include?(' datadog ') rescue nil
+example 'virtual gemfile should include one datadog' do |context|
+  context.stdout.include?('injector-probe:gemfile_datadog_count=1')
 end
 
-example 'new lockfile should preserve checksum mode' do |context|
-  app_lockfile = File.read(File.join(context.path, 'Gemfile.lock'))
-  injected_lockfile = File.read(File.join(context.path, 'datadog.gemfile.lock'))
-  app_lockfile.include?("\nCHECKSUMS\n") == injected_lockfile.include?("\nCHECKSUMS\n")
-rescue StandardError
-  nil
+example 'virtual lockfile should preserve checksum mode' do |context|
+  context.stdout.include?('injector-probe:checksum_mode_preserved=true')
 end
 
-example 'new lockfile should have complete checksums' do |context|
-  injected_lockfile = File.read(File.join(context.path, 'datadog.gemfile.lock'))
-  specs = injected_lockfile[/^GEM\n.*?^  specs:\n(.*?)(?=^\S|\z)/m, 1]
-  section = injected_lockfile[/^CHECKSUMS\n(.*?)(?=^\S|\z)/m, 1]
-
-  expected = specs.to_s.lines.map { |line| line[/^ {4}(\S+ \([^)]+\))$/, 1] }.compact
-  checksums = section.to_s.lines.map { |line| line[/^ {2}(\S+ \([^)]+\)) sha256=[0-9a-f]{64}$/, 1] }.compact
-
-  section && (expected - checksums).empty?
-rescue StandardError
-  nil
+example 'virtual lockfile should have complete checksums' do |context|
+  context.stdout.include?('injector-probe:checksums_complete=true')
 end
 
 example 'gem datadog should have require option' do |context|
-  gemfile = File.join(context.path, 'datadog.gemfile')
-  File.readlines(gemfile).grep(/gem "datadog"/).any?(%r{(?::require\s*=>\s*|require:\s*)"datadog/single_step_instrument"}) rescue nil
+  context.stdout.include?('injector-probe:datadog_require=true')
 end
 
 example 'gem datadog should not have require option' do |context|
-  gemfile = File.join(context.path, 'datadog.gemfile')
-  File.readlines(gemfile).grep(/^gem ["']datadog["']/).none?(%r{datadog/single_step_instrument}) rescue nil
+  context.stdout.include?('injector-probe:datadog_require=false')
 end
 
 example 'gem datadog should have version from app' do |context|
-  pattern = /^\s{4}datadog \(([^)]+)\)/
-  app = File.readlines(File.join(context.path, 'Gemfile.lock')).grep(pattern).map { |line| line[pattern, 1] }
-  injected = File.readlines(File.join(context.path, 'datadog.gemfile.lock')).grep(pattern).map { |line| line[pattern, 1] }
-  !app.empty? && app == injected
-rescue StandardError
-  nil
+  context.stdout.include?('injector-probe:datadog_version_preserved=true')
 end
 
-example 'new gemfile should include did_you_mean' do |context|
-  gemfile = File.join(context.path, 'datadog.gemfile')
-  File.readlines(gemfile).grep(/^gem ["']did_you_mean["']/).one? rescue nil
+example 'virtual gemfile should include did_you_mean' do |context|
+  context.stdout.include?('injector-probe:gemfile_did_you_mean=true')
 end
 
 example 'gem ffi should have version from app' do |context|
-  lockfile = File.join(context.path, 'datadog.gemfile.lock')
-  File.readlines(lockfile).grep(/^\s{4}ffi/).all?(%r{\(1\.17\.\d+.*\)}) rescue nil
+  context.stdout.include?('injector-probe:ffi_app_version=true')
 end
 
-example 'new gemfile should not include transitive gems' do |context|
-  gemfile = File.join(context.path, 'datadog.gemfile')
-  File.readlines(gemfile).grep(/^gem ["'](?:ffi|msgpack)["']/).empty? rescue nil
+example 'virtual gemfile should not include transitive gems' do |context|
+  context.stdout.include?('injector-probe:transitive_gems_absent=true')
 end
 
 example 'transitive gems should have versions from app' do |context|
-  app = File.readlines(File.join(context.path, 'Gemfile.lock'))
-  injected = File.readlines(File.join(context.path, 'datadog.gemfile.lock'))
-
-  %w[ffi msgpack].all? do |name|
-    pattern = /^\s{4}#{name} \(([^)]+)\)/
-    app.grep(pattern).map { |line| line[pattern, 1] }.sort == injected.grep(pattern).map { |line| line[pattern, 1] }.sort
-  end
-rescue StandardError
-  nil
+  context.stdout.include?('injector-probe:transitive_versions_preserved=true')
 end
 
 example 'gem nokogiri should have binary resolutions' do |context|
-  native = /^ {4}nokogiri \([^)\n]+-[^)\n]+\)$/
-  app = File.readlines(File.join(context.path, 'Gemfile.lock')).map(&:chomp).grep(native)
-  injected = File.readlines(File.join(context.path, 'datadog.gemfile.lock')).map(&:chomp).grep(native)
+  context.stdout.include?('injector-probe:nokogiri_binary=true')
+end
 
-  # Bundler 4.1 also locks the ruby fallback. Native variants must survive,
-  # but the fallback is not evidence of a source-only resolution.
-  !app.empty? && (app - injected).empty?
+example 'reselection should keep the selected gemfile' do |context|
+  !File.exist?(File.join(context.path, 'datadog.gemfile')) &&
+    File.binread(File.join(context.path, 'Gemfile')) == File.binread(File.join(context.path, 'selected.gemfile'))
 rescue StandardError
   nil
 end
 
-example 'reselection should keep the new gemfile' do |context|
-  File.binread(File.join(context.path, 'datadog.gemfile')) == File.binread(File.join(context.path, 'selected.gemfile')) rescue nil
+example 'reselection should not rewrite the selected gemfile' do |context|
+  File.mtime(File.join(context.path, 'Gemfile')) == File.mtime(File.join(context.path, 'selected.gemfile'))
+rescue StandardError
+  nil
 end
 
-# A rewrite with the same content still truncates the file in place first.
-example 'reselection should not rewrite the new gemfile' do |context|
-  File.mtime(File.join(context.path, 'datadog.gemfile')) == File.mtime(File.join(context.path, 'selected.gemfile')) rescue nil
+example 'reselection should keep the selected lockfile' do |context|
+  !File.exist?(File.join(context.path, 'datadog.gemfile.lock')) &&
+    File.binread(File.join(context.path, 'Gemfile.lock')) == File.binread(File.join(context.path, 'selected.gemfile.lock')) &&
+    File.mtime(File.join(context.path, 'Gemfile.lock')) == File.mtime(File.join(context.path, 'selected.gemfile.lock'))
+rescue StandardError
+  nil
 end
 
-example 'reselection should keep the new lockfile' do |context|
-  File.binread(File.join(context.path, 'datadog.gemfile.lock')) == File.binread(File.join(context.path, 'selected.gemfile.lock')) rescue nil
+example 'virtual gemfile should be available' do |context|
+  context.stdout.include?('injector-probe:gemfile_patched=true')
 end
 
-example 'new gemfile should exist' do |context|
-  gemfile = File.join(context.path, 'datadog.gemfile')
-  File.exist?(gemfile)
-end
-
-example 'new lockfile should exist' do |context|
-  lockfile = File.join(context.path, 'datadog.gemfile.lock')
-  File.exist?(lockfile)
+example 'virtual lockfile should be available' do |context|
+  context.stdout.include?('injector-probe:lockfile_patched=true')
 end
 
 example 'new gemfile should not exist' do |context|
@@ -1071,6 +1242,127 @@ end
 example 'new lockfile should not exist' do |context|
   lockfile = File.join(context.path, 'datadog.gemfile.lock')
   !File.exist?(lockfile)
+end
+
+example 'gemfile should be patched in memory' do |context|
+  context.stdout.include?('injector-probe:gemfile_patched=true')
+end
+
+example 'lockfile should be patched in memory' do |context|
+  context.stdout.include?('injector-probe:lockfile_patched=true')
+end
+
+example 'memfd should be sealed' do |context|
+  context.stdout.include?('injector-probe:memfd_sealed=true')
+end
+
+example 'memfd should be close-on-exec' do |context|
+  values = context.stdout.scan(/^injector-probe:memfd_close_on_exec=(.*)$/).flatten
+  values.any? && values.all? { |value| value == 'true' }
+end
+
+example 'vendored Gem.dir should match GEM_HOME' do |context|
+  values = context.stdout.scan(/^injector-probe:gem_home_matches=(.*)$/).flatten
+  values.size >= 2 && values.all? { |value| value == 'true' }
+end
+
+example 'memfd should be reused' do |context|
+  classes = context.telemetry.map { |event| event['metadata']['result_class'] }.compact
+  cached = context.stdout.include?('injector-probe:child_launch=cache-hit') ? 2 : 1
+  classes.count('success') == 1 && classes.count('success_cached') >= cached
+end
+
+example 'missing memfd should re-resolve' do |context|
+  context.telemetry.count { |event| event['metadata']['result_class'] == 'success' } >= 2
+end
+
+example 'datadog should be loaded after fallback' do |context|
+  context.stdout.include?("stub:#{File.basename(context.path)} datadog:true")
+end
+
+example 'datadog instrumentation should be required' do |context|
+  context.stdout.include?('injector-probe:instrumentation_required=true')
+end
+
+example 'bundler setup should not remain eager' do |context|
+  context.stdout.include?('injector-probe:bundler_setup_eager=false')
+end
+
+example 'RubyGems gemdeps should select its dependency file' do |context|
+  context.stdout.include?('injector-probe:gemdeps_selected=true')
+end
+
+example 'gemdeps boot mode should preserve its dependency file' do |context|
+  context.stdout.include?('injector-probe:gemdeps_selection_matches=true')
+end
+
+example 'gemdeps boot mode should preserve instrumentation eligibility' do |context|
+  context.stdout.include?('injector-probe:gemdeps_instrumentation_matches=true')
+end
+
+example 'bundle child should re-resolve' do |context|
+  classes = context.telemetry.map { |event| event['metadata']['result_class'] }.compact
+  cached = context.stdout.include?('injector-probe:child_launch=nested-bundle-exec') ? 2 : 1
+  classes.count('success') >= 2 && classes.count('success_cached') >= cached
+end
+
+example 'child should resolve the expected graph' do |context|
+  context.stdout.include?('injector-probe:child_graph_matches=true')
+end
+
+example 'native entrypoint should exercise the selected launch path' do |context|
+  classes = context.telemetry.map { |event| event['metadata']['result_class'] }.compact
+  cached = context.stdout.include?('injector-probe:native_exec=true') ? 1 : 0
+  classes.count('success') == 2 && classes.count('success_cached') == cached
+end
+
+example 'changed bundle path should use the installed app graph' do |context|
+  context.stdout.include?('injector-probe:context_graph_changed=true') &&
+    context.stdout.include?('injector-probe:context_versions_preserved=true') &&
+    context.stdout.include?('injector-probe:context_bundle_path_matches=true')
+end
+
+example 'child should load datadog' do |context|
+  context.stdout.scan("stub:#{File.basename(context.path)} datadog:true").size == 2 &&
+    context.stdout.scan('injector-probe:instrumentation_required=true').size == 2
+end
+
+example 'inline definition should remain separate' do |context|
+  context.stdout.include?('injector-probe:inline_datadog=false')
+end
+
+example 'configuration credentials should not appear in logs' do |context|
+  context.stderr.include?('context:') &&
+    !context.stderr.include?('test-user:do-not-log-secret') &&
+    !context.stdout.include?('test-user:do-not-log-secret')
+end
+
+example 'unbundled child should not inherit virtual bundle' do |context|
+  context.stdout.scan('stub:hot datadog:true').size == 1
+end
+
+example 'unbundled child should close memfd' do |context|
+  context.stdout.include?('injector-probe:memfd_closed=true')
+end
+
+example 'unbundled child should report explicit environment abort' do |context|
+  events = context.telemetry.select { |event| event['metadata']['result_class'] == 'unbundled' }
+  events.size == 1 && events.all? do |event|
+    event['points'] == [{
+      'name' => 'library_entrypoint.abort', 'tags' => ['reason:bundler.unbundled.env'],
+    }] &&
+      event['metadata']['result'] == 'abort' &&
+      event['metadata']['result_reason'] == "The Ruby process was deliberately started outside the application's bundle"
+  end
+end
+
+example 'payload content should not be stored in environment' do |context|
+  context.stdout.include?('injector-probe:legacy_env=false')
+end
+
+example 'generated bundle files should not exist' do |context|
+  !File.exist?(File.join(context.path, 'datadog.gemfile')) &&
+    !File.exist?(File.join(context.path, 'datadog.gemfile.lock'))
 end
 
 RUNTIMES = {
@@ -1134,7 +1426,7 @@ def package_root(group)
   File.join(runtime.fetch(:packages, "#{INJECTION_DIR}/test/packages"), group[:injector] || 'datadog')
 end
 
-def run(*args, engine: nil, version: nil, arch: nil, title: nil, network: true, isolated: false)
+def run(*args, engine: nil, version: nil, arch: nil, title: nil, network: true, isolated: false, readonly: false)
   env = args.first.is_a?(Hash) ? args.shift : {}
 
   runtime = RUNTIMES[engine][version] if engine && version
@@ -1176,7 +1468,7 @@ def run(*args, engine: nil, version: nil, arch: nil, title: nil, network: true, 
 
     cmd += %W[
       --volume #{INJECTION_DIR}:#{INJECTION_DIR}:rw
-      --volume #{Dir.pwd}:#{Dir.pwd}:rw
+      --volume #{Dir.pwd}:#{Dir.pwd}:#{readonly ? 'ro' : 'rw'}
       --workdir #{Dir.pwd}
       --platform linux/#{arch}
     ]
@@ -1186,12 +1478,15 @@ def run(*args, engine: nil, version: nil, arch: nil, title: nil, network: true, 
     cmd += %W[ --env DD_INTERNAL_RUBY_INJECTOR_LOG_LEVEL ]
 
     cmd << runtime.fetch(:image, "ghcr.io/datadog/images-rb/engines/#{engine}:#{tag}")
+    cmd += ['timeout', '--signal=TERM', '--kill-after=5s', network ? '300s' : '60s']
   end
 
   cmd += args
 
   out_r, out_w = IO.pipe
   err_r, err_w = IO.pipe
+  stdout = +''
+  stderr = +''
 
   out_thr = Thread.new do
     mark = true
@@ -1204,6 +1499,7 @@ def run(*args, engine: nil, version: nil, arch: nil, title: nil, network: true, 
       end
 
       data = io.read(1)
+      stdout << data
 
       if mark
         $stderr.write("┃ ")
@@ -1227,6 +1523,7 @@ def run(*args, engine: nil, version: nil, arch: nil, title: nil, network: true, 
       end
 
       data = io.read(1)
+      stderr << data
 
       if mark
         $stderr.write("┇ ")
@@ -1252,6 +1549,8 @@ def run(*args, engine: nil, version: nil, arch: nil, title: nil, network: true, 
     out_w.close
     err_w.close
   end
+
+  [_pid, status, stdout, stderr]
 ensure
   $stdout.write("┗━ ")
   if status
@@ -1265,11 +1564,13 @@ ensure
 end
 
 class Context
-  attr_reader :telemetry, :path
+  attr_reader :telemetry, :path, :stdout, :stderr
 
-  def initialize(telemetry:, path:)
+  def initialize(telemetry:, path:, stdout:, stderr:)
     @telemetry = telemetry
     @path = path
+    @stdout = stdout
+    @stderr = stderr
   end
 end
 
@@ -1390,6 +1691,25 @@ def main(argv, fixtures: nil)
                 next
               end
             end
+
+            if environment(group)['DD_TEST_BUNDLE_CHILD'] == 'context-path'
+              env = { 'BUNDLE_PATH' => '/bundle/child', 'BUNDLE_APP_CONFIG' => '/nowhere' }
+              pid, status = run env, *with_toolchain('bundle', 'install'), engine: group[:engine], version: group[:version], title: 'install child fixture'
+              unless status.success?
+                err << group
+                next
+              end
+
+              graph = 'require "json"; puts JSON.generate(Bundler.load.specs.map { |s| [s.name, s.version.to_s, s.platform.to_s, s.full_gem_path] }.sort)'
+              pid, status, stdout = run env, 'bundle', 'exec', 'ruby', '-e', graph,
+                engine: group[:engine], version: group[:version], network: false, readonly: true,
+                title: 'resolve installed child graph'
+              unless status.success?
+                err << group
+                next
+              end
+              context_graph = JSON.generate(JSON.parse(stdout))
+            end
           end
 
           env = environment(group)
@@ -1408,10 +1728,47 @@ def main(argv, fixtures: nil)
 
           env['RUBYOPT'] = "-r#{INJECTION_DIR}/#{group.fetch(:entrypoint, 'src/injector.rb')}"
           env['EXPECTED_RUBYOPT'] = env['RUBYOPT'] if group[:entrypoint]
+          env['DD_TEST_MEMFD_PROBE'] = "#{INJECTION_DIR}/test/bin/memfd_probe.rb"
+          if group[:launch] == 'native-entrypoint'
+            bootstrap = File.join(tmp, 'datadog-apm-library-ruby', '2.48.0')
+            FileUtils.mkdir_p(File.dirname(bootstrap))
+            FileUtils.cp_r(File.join(INJECTION_DIR, 'src'), bootstrap)
+            File.rename(File.join(bootstrap, 'injector.rb'), File.join(bootstrap, 'auto_inject.rb'))
+            env['RUBYOPT'] = "-r#{bootstrap}/auto_inject"
+            env['DD_TEST_BUNDLE_CHILD'] = 'plain'
+            env['DD_TEST_NATIVE_EXEC'] = (group[:startup] != 'load').to_s
+            env['BUNDLE_DISABLE_EXEC_LOAD'] = 'true' if group[:startup] == 'forced-exec'
+            File.write('stub.rb', "#!/usr/bin/env ruby\n" + File.read('stub.rb'))
+            File.chmod(0755, 'stub.rb')
+          end
+          if group[:command] == 'install'
+            env['DD_TEST_INSTALL_PROBE'] = 'true'
+            env['RUBYOPT'] += " -r#{env['DD_TEST_MEMFD_PROBE']}"
+          end
+          if group[:launch] == 'log-context'
+            env['BUNDLE_RUBYGEMS__ORG'] = 'test-user:do-not-log-secret'
+            env['DD_INTERNAL_RUBY_INJECTOR_LOG_LEVEL'] = 'INFO'
+          end
+          env['DD_TEST_BUNDLE_CHILD'] = 'cache-disabled' if group[:memfd] == 'fallback'
+          env['DD_TEST_CONTEXT_GRAPH'] = context_graph if env['DD_TEST_BUNDLE_CHILD'] == 'context-path'
+
+          if group[:launch] == 'gemdeps' || group[:launch] == 'gemdeps-precedence'
+            FileUtils.cp('Gemfile.lock', 'gem.deps.rb.lock') unless File.exist?('gem.deps.rb.lock')
+          end
+          if group[:launch] == 'gemdeps-precedence'
+            File.unlink('gem.deps.rb') if group[:dependency_files] == 'gemfile'
+            File.rename('Gemfile', 'Gemfile.unused') if group[:dependency_files] == 'gemdeps'
+            selected = group[:startup] == 'gemdeps' ? 'gem.deps.rb' : 'Gemfile'
+            selected = 'Gemfile' if group[:dependency_files] == 'gemfile'
+            selected = '' if group[:dependency_files] == 'gemdeps' && group[:startup] == 'bundler'
+            env['DD_TEST_EXPECTED_GEMFILE'] = env['BUNDLE_GEMFILE'] || selected
+            eligible = group[:dependency_files] == 'gemfile' || env.key?('BUNDLE_GEMFILE')
+            env['DD_TEST_EXPECTED_DATADOG'] = eligible.to_s
+          end
 
           network = group[:resolution] == :remote
 
-          pid, status = if group[:command] == 'install'
+          pid, status, stdout, stderr = if group[:command] == 'install'
                           run env, *with_toolchain('bundle', 'install'),
                               engine: group[:engine], version: group[:version],
                               isolated: group[:isolated],
@@ -1420,7 +1777,8 @@ def main(argv, fixtures: nil)
                         elsif group[:command] == 'subdirectory'
                           run env, 'ruby', '-Csub', '../stub.rb',
                               engine: group[:engine], version: group[:version],
-                              isolated: group[:isolated], network: network, title: 'run fixture from a subdirectory'
+                              isolated: group[:isolated], network: network, readonly: !!group[:inject],
+                              title: 'run fixture from a subdirectory'
                         elsif group[:command] == 'ruby' || group[:command] == 'load'
                           # Ruby's exec path starts a fresh VM and can hide stale
                           # RubyGems state. Exercise setup in the injected VM too.
@@ -1430,18 +1788,49 @@ def main(argv, fixtures: nil)
                               engine: group[:engine], version: group[:version],
                               isolated: group[:isolated],
                               network: network,
+                              readonly: !!group[:inject],
                               title: 'run fixture in injected process'
+                        elsif group[:launch] == 'native-entrypoint'
+                          command = group[:startup] == 'exec' ? ['bundle', 'exec', 'ruby', 'stub.rb'] : ['bundle', 'exec', './stub.rb']
+                          run env, *command, engine: group[:engine], version: group[:version],
+                              network: network, readonly: true, title: 'run native injector entrypoint'
+                        elsif group[:launch] == 'gemdeps-precedence'
+                          setup = group[:startup] == 'gemdeps' ? 'Gem.use_gemdeps' : 'begin; require "bundler/setup"; rescue Bundler::GemfileNotFound; end'
+                          run env, *['ruby', '-e', setup + '; load "./stub.rb"'],
+                              engine: group[:engine], version: group[:version],
+                              network: network, readonly: true,
+                              title: 'run dependency-file precedence probe'
+                        elsif group[:launch] == 'direct-setup'
+                          run env, *['ruby', '-e', 'require "bundler/setup"; Bundler.require; load "./stub.rb"'],
+                              engine: group[:engine], version: group[:version],
+                              network: network,
+                              readonly: !!group[:inject],
+                              title: 'run direct Bundler setup'
+                        elsif group[:launch] == 'gemdeps'
+                          run env, *['ruby', '-e', 'Gem.use_gemdeps; Bundler.require; load "./stub.rb"'],
+                              engine: group[:engine], version: group[:version],
+                              network: network,
+                              readonly: !!group[:inject],
+                              title: 'run RubyGems gemdeps setup'
+                        elsif group[:launch] == 'inline'
+                          run env, *['ruby', '-e', 'require "bundler/inline"; gemfile { source "https://rubygems.org"; gem "rack" }; puts "injector-probe:inline_datadog=#{Gem.loaded_specs.key?("datadog")}"'],
+                              engine: group[:engine], version: group[:version],
+                              network: network,
+                              readonly: !!group[:inject],
+                              title: 'run inline Bundler setup'
                         elsif lock
                           run env, 'bundle', 'exec', 'ruby', group.fetch(:script, 'stub.rb'),
                               engine: group[:engine], version: group[:version],
                               isolated: group[:isolated],
                               network: network,
+                              readonly: !!group[:inject],
                               title: 'run fixture stub'
                         else
                           run env, *%W[ ruby stub.rb ],
                               engine: group[:engine], version: group[:version],
                               isolated: group[:isolated],
                               network: network,
+                              readonly: !!group[:inject],
                               title: 'run fixture stub'
                         end
 
@@ -1467,17 +1856,17 @@ def main(argv, fixtures: nil)
             end
           end
 
-          # Select again with the generated Gemfile itself, as a process with
-          # `BUNDLE_GEMFILE` pinned to it but no injector marker does.
-          if group[:reselect] && File.exist?('datadog.gemfile')
-            FileUtils.cp('datadog.gemfile', 'selected.gemfile', preserve: true)
-            FileUtils.cp('datadog.gemfile.lock', 'selected.gemfile.lock')
-            pinned = env.merge('BUNDLE_GEMFILE' => File.expand_path('datadog.gemfile'))
+          # Virtual selection keeps the original logical path. Pin that input
+          # without a parent marker; there is no generated file to select.
+          if group[:reselect]
+            FileUtils.cp('Gemfile', 'selected.gemfile', preserve: true)
+            FileUtils.cp('Gemfile.lock', 'selected.gemfile.lock', preserve: true)
+            pinned = env.merge('BUNDLE_GEMFILE' => File.expand_path('Gemfile'))
             2.times do
               pid, status = run pinned, *%W[ bundle exec ruby stub.rb ],
                                 engine: group[:engine], version: group[:version],
                                 isolated: group[:isolated],
-                                network: network,
+                                network: network, readonly: !!group[:inject],
                                 title: 'reselect fixture stub'
               break if status.exitstatus != 0
             end
@@ -1504,8 +1893,8 @@ def main(argv, fixtures: nil)
               context = Context.new(
                 telemetry: telemetry,
                 path: Dir.pwd,
-
-                # TODO: add stdout+stderr
+                stdout: stdout,
+                stderr: stderr,
               )
 
               if test.nil?

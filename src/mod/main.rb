@@ -12,28 +12,50 @@ telemetry.emit([{ :name => 'library_entrypoint.start' }])
 
 log = import 'log'
 report = import 'report'
+bundler = import 'bundler'
 
 # TODO: config
 
 # stage 1: gather context
 context = import 'context'
 
-context_status = begin
-                   context.eval
-                 rescue StandardError => e
-                   log.info { "inject:fatal at:context exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
-
+context_status = if ENV['DD_INTERNAL_RUBY_INJECTOR_UNBUNDLED'] == 'true'
+                   log.info { 'inject:abort reason:bundler.unbundled.env' }
                    telemetry.emit([
-                     { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal", "error_type:#{report.error_type(e)}"] },
-                   ], { :result => report.raised(e) })
+                     { :name => 'library_entrypoint.abort', :tags => ['reason:bundler.unbundled.env'] },
+                   ], { :result => report.unbundled })
+                   nil
+                 else
+                   begin
+                     boot = context.boot
+                     cache_expected = boot[:inherited][:injector] == 'false' && ENV['DD_INTERNAL_RUBY_INJECTOR_BUNDLE'] == 'true'
+                     status = if Process.respond_to?(:fork) && (bundler.restoration_pending? || bundler.session?)
+                                context.isolate do
+                                  bundler.deactivate! if bundler.session?
+                                  bundler.restore_environment!
+                                  context.eval(boot)
+                                end
+                              else
+                                context.eval(boot)
+                              end
+                     status[:boot] = boot
+                     status[:inject][:ruby][:selection_required] = true if cache_expected
+                     status
+                   rescue StandardError => e
+                     log.info { "inject:fatal at:context exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
 
-                   nil # NOOP: falls through to end
+                     telemetry.emit([
+                       { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal", "error_type:#{report.error_type(e)}"] },
+                     ], { :result => report.raised(e) })
+
+                     nil # NOOP: falls through to end
+                   end
                  end
 
 unless context_status.nil?
   # stage 2: check context against requirements
 
-  log.info { "context: #{context_status.inspect}" }
+  log.info { "context: #{context_status.merge(:bundler => context_status[:bundler].reject { |key, _| key == :configuration }).inspect}" }
 
   guard = import 'guard'
 
@@ -69,24 +91,15 @@ unless context_status.nil?
     injector = import 'injector'
 
     if !context_status[:inject][:ruby][:selection_required]
-      if ENV['DD_INTERNAL_RUBY_INJECTOR_PATCH']
-        log.info { 'inject:patch' }
-
-        bundler = import 'bundler'
-
-        bundler.patch!
-      else
-        log.info { 'inject:skip' }
-      end
+      log.info { 'inject:skip' }
 
       telemetry.emit([
         { :name => 'library_entrypoint.complete', :tags => ["reason:internal.skip"] },
       ], { :result => report.cached })
     else
       injected, err, error_type = begin
-                                   # TODO: pass args, e.g context, location, etc...
                                    injector.call(context_status)
-                                 rescue StandardError => e
+                                 rescue LoadError, StandardError => e
                                    log.info { "inject:fatal at:injector exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
 
                                    telemetry.emit([
@@ -110,7 +123,7 @@ unless context_status.nil?
 
         telemetry.emit([
           { :name => 'library_entrypoint.complete' },
-        ], { :result => report.completed(injected) })
+        ], { :result => bundler.cached? ? report.cached : report.completed(injected) })
       end
     end
   end

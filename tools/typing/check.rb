@@ -114,8 +114,8 @@ module TypeCheck
     ),
     Mutation.new(
       'invalid result metadata', 'src/mod/report.rb',
-      ":result => 'abort'",
-      ":result => 'aborted'",
+      "{ :result => 'abort', :result_reason => reason_text, :result_class => reason_class }",
+      "{ :result => 'aborted', :result_reason => reason_text, :result_class => reason_class }",
       'Ruby::MethodBodyTypeMismatch'
     ),
     Mutation.new(
@@ -147,6 +147,24 @@ module TypeCheck
       'guard.call(context.eval)',
       'guard.call(boot)',
       'Ruby::ArgumentTypeMismatch'
+    ),
+    Mutation.new(
+      'invalid cache descriptor argument', 'tools/typing/contracts.rb',
+      'memfd.read(nil)',
+      'memfd.read(123)',
+      'Ruby::ArgumentTypeMismatch'
+    ),
+    Mutation.new(
+      'invalid resolution cache marker', 'src/mod/injector.rb',
+      '[nil, nil, nil, nil, nil, code, message, cause, type, false, nil]',
+      '[nil, nil, nil, nil, nil, code, message, cause, type, "false", nil]',
+      'Ruby::MethodBodyTypeMismatch'
+    ),
+    Mutation.new(
+      'non-string virtual evaluation', 'tools/typing/contracts.rb',
+      ":evaluation => '',",
+      ':evaluation => 123,',
+      'Ruby::FalseAssertion'
     ),
   ].freeze
 

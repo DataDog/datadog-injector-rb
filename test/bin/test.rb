@@ -526,6 +526,25 @@ SUITE = [
         'reported result type should be success',
       ],
     },
+    { fixture: 'git', isolated: true, inject: true, injector: 'datadog', packaged: true, env: 'BUNDLE_PATH=vendor/git' } => {
+      [{}, { env: 'BUNDLE_DEPLOYMENT=true' }] => {
+        [{ command: 'ruby' }, { command: 'load' }, {}] => {
+          [
+            { engine: 'ruby', version: '2.6' },
+            { engine: 'ruby', version: '2.7' },
+            # Bundler 4 requires newer Git than the canonical images provide.
+            { engine: 'ruby', version: '3.0' },
+            { engine: 'ruby', version: '3.1' },
+          ] => [
+            'telemetry should include complete',
+            'telemetry should not include error',
+            'new gemfile should include datadog',
+            'new lockfile should include datadog',
+            'reported result type should be success',
+          ],
+        },
+      },
+    },
     { fixture: 'partial', isolated: true, inject: true, injector: 'datadog', packaged: true } => {
       [
         { install: false, command: 'install', env: 'BUNDLE_PATH=vendor/partial' },
@@ -1248,6 +1267,15 @@ def main(argv)
 
       Dir.chdir tmp do
         Dir.chdir fixture do
+          if File.file?('setup.rb')
+            pid, status = run 'ruby', 'setup.rb', engine: group[:engine], version: group[:version],
+                              isolated: group[:isolated], network: false, title: 'prepare fixture'
+            if status.exitstatus != 0
+              err << group
+              next
+            end
+          end
+
           if lock
             # ignore fixture config, notably development/frozen which would prevent lock
             env = { 'BUNDLE_APP_CONFIG' => '/nowhere' }
@@ -1303,6 +1331,15 @@ def main(argv)
                               isolated: group[:isolated],
                               network: true,
                               title: 'install fixture with injection'
+                        elsif group[:command] == 'ruby' || group[:command] == 'load'
+                          # Ruby's exec path starts a fresh VM and can hide stale
+                          # RubyGems state. Exercise setup in the injected VM too.
+                          command = group[:command] == 'ruby' ? %w[ ruby stub.rb ] : %w[ bundle exec ./stub.rb ]
+                          run env, *command,
+                              engine: group[:engine], version: group[:version],
+                              isolated: group[:isolated],
+                              network: network,
+                              title: 'run fixture in injected process'
                         elsif lock
                           run env, *%W[ bundle exec ruby stub.rb ],
                               engine: group[:engine], version: group[:version],
@@ -1324,6 +1361,19 @@ def main(argv)
 
             err << group
             next
+          end
+
+          if group[:command] == 'install' && File.file?('installed.rb')
+            # Verify the original bundle in a fresh process without injection;
+            # telemetry alone cannot establish where bundle install put gems.
+            installed_env = environment(group).merge('RUBYOPT' => nil)
+            pid, status = run installed_env, 'bundle', 'exec', 'ruby', 'installed.rb',
+                              engine: group[:engine], version: group[:version],
+                              isolated: group[:isolated], network: false, title: 'verify installation destination'
+            if status.exitstatus != 0
+              err << group
+              next
+            end
           end
 
           if File.exist? "#{tmp}/forwarder.log"

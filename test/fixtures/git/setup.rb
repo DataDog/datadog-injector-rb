@@ -1,5 +1,7 @@
 require 'fileutils'
 
+FileUtils.mkdir_p(File.join(__dir__, 'sub'))
+
 # Create the repository as the container user so Git trusts its ownership.
 FileUtils.mkdir_p(File.join(__dir__, 'repo'))
 FileUtils.cp_r(File.join(__dir__, 'local_git', '.'), File.join(__dir__, 'repo'))

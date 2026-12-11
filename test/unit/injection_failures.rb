@@ -134,7 +134,8 @@ module InjectionFailuresTest
 
       3.times do
         TestModules.assert_equal([nil, 'fs.write', 'Errno::EISDIR'], Injector.call(context))
-        TestModules.assert_equal('false', ENV['DD_INTERNAL_RUBY_INJECTOR'])
+        # A failed injection leaves the marker for children as it was.
+        TestModules.assert_equal(previous, ENV['DD_INTERNAL_RUBY_INJECTOR'])
         TestModules.assert_equal(false, File.exist?(marker))
         TestModules.assert_equal(descriptors, Dir['/proc/self/fd/*'].length) if descriptors
         begin

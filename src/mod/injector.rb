@@ -339,14 +339,16 @@ class << self
       end
     end
 
-    ENV['DD_INTERNAL_RUBY_INJECTOR'] = 'false'
-
     if err
       LOG.debug { "injector:error code:#{err} msg:#{msg.inspect} cause:#{cause.inspect}"}
       return [nil, err, error_type]
     end
 
     return [false, nil] unless gemfile
+
+    # Children inheriting this marker skip injection and report it as reused,
+    # so only a prepared bundle may set it.
+    ENV['DD_INTERNAL_RUBY_INJECTOR'] = 'false'
 
     # Detect vendored or deployment mode.
     #

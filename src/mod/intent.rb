@@ -81,6 +81,9 @@ class << self
     run(:unsupported)
   end
 
+  def probe_target
+  end
+
   def defer(&callback)
     @callback = callback
     @pid = @initial_pid = Process.pid
@@ -88,10 +91,18 @@ class << self
     @calls = []
     begin
       @mutex = Mutex.new
-      # Target support is qualified before observing any application code.
-      probe = TracePoint.new(:call) {}
-      probe.enable(:target => method(:defer))
-      probe.disable
+      # Target support is qualified before observing any application code. A
+      # runtime can accept the target yet never deliver its events, which
+      # would leave Bundler unobserved, so the probe has to fire.
+      fired = false
+      probe = TracePoint.new(:call) { fired = true }
+      probe.enable(:target => method(:probe_target))
+      begin
+        probe_target
+      ensure
+        probe.disable
+      end
+      raise NotImplementedError, 'targeted call events are not delivered' unless fired
       require 'fiber' unless Fiber.respond_to?(:current)
       # Identity checks avoid user-defined Module#name and old Ruby's global
       # name search for anonymous singleton classes.

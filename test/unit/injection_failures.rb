@@ -87,19 +87,19 @@ module InjectionFailuresTest
       }
 
       [
-        [:original, 'bundler.inject.resolve', 'Bundler::SolveFailure'],
-        [:injected, 'bundler.inject.resolve', 'Bundler::GemNotFound'],
-        [:unexpected, 'bundler.inject.resolve', 'NoMethodError'],
-        [:eval, 'bundler.inject.gemfile.eval', 'Errno::EACCES'],
-        [:append, 'bundler.inject.gemfile.write', 'Errno::EROFS'],
-        [:lock, 'bundler.inject.lockfile.write', 'Errno::ENOSPC'],
+        [:original, 'bundler.inject.resolve.original.dependency_conflict', 'Bundler::SolveFailure'],
+        [:injected, 'bundler.inject.resolve.injected.missing_gem', 'Bundler::GemNotFound'],
+        [:unexpected, 'bundler.inject.resolve.injected.unknown', 'NoMethodError'],
+        [:eval, 'bundler.inject.gemfile.eval.permission_denied', 'Errno::EACCES'],
+        [:append, 'bundler.inject.gemfile.write.read_only', 'Errno::EROFS'],
+        [:lock, 'bundler.inject.lockfile.write.no_space', 'Errno::ENOSPC'],
       ].each do |failure, reason, type|
         Bundler.failure = failure
         TestModules.assert_equal([nil, reason, type], Injector.call(context))
       end
 
       context[:fs][:target] = File.join(path, 'missing-directory')
-      TestModules.assert_equal([nil, 'fs.write', 'Errno::ENOENT'], Injector.call(context))
+      TestModules.assert_equal([nil, 'fs.write.missing_file', 'Errno::ENOENT'], Injector.call(context))
 
       # A writable application directory does not make an existing output writable.
       context[:fs][:target] = path
@@ -114,7 +114,7 @@ module InjectionFailuresTest
       descriptors = Dir['/proc/self/fd/*'].length if File.directory?('/proc/self/fd')
 
       3.times do
-        TestModules.assert_equal([nil, 'fs.write', 'Errno::EISDIR'], Injector.call(context))
+        TestModules.assert_equal([nil, 'fs.write.unknown', 'Errno::EISDIR'], Injector.call(context))
         TestModules.assert_equal('false', ENV['DD_INTERNAL_RUBY_INJECTOR'])
         TestModules.assert_equal(false, File.exist?(marker))
         TestModules.assert_equal(descriptors, Dir['/proc/self/fd/*'].length) if descriptors

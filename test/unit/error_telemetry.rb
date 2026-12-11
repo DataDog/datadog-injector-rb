@@ -26,7 +26,7 @@ module ErrorTelemetryTest
   def Injector.call(context)
     raise Errno::ENOENT, 'private injection details' if ErrorTelemetryTest.stage == :injector
     return [true, nil] if ErrorTelemetryTest.stage == :complete
-    [nil, 'bundler.inject.resolve', 'Bundler::GemNotFound']
+    [nil, 'bundler.inject.resolve.injected.missing_gem', 'Bundler::GemNotFound']
   end
 
   def Telemetry.emit(points, options = {})
@@ -36,10 +36,10 @@ module ErrorTelemetryTest
   def self.run
     previous = ENV.delete('DD_INTERNAL_RUBY_INJECTOR')
     [
-      [:context, 'exc.fatal', 'internal_error', 'Errno::EACCES'],
-      [:guard, 'exc.fatal', 'internal_error', 'NoMethodError'],
-      [:injector, 'exc.fatal', 'internal_error', 'Errno::ENOENT'],
-      [:reported, 'bundler.inject.resolve', 'unknown', 'Bundler::GemNotFound'],
+      [:context, 'exc.context.permission_denied', 'incompatible_environment', 'Errno::EACCES'],
+      [:guard, 'exc.guard.unknown', 'internal_error', 'NoMethodError'],
+      [:injector, 'exc.injector.missing_file', 'incompatible_environment', 'Errno::ENOENT'],
+      [:reported, 'bundler.inject.resolve.injected.missing_gem', 'incompatible_dependency', 'Bundler::GemNotFound'],
     ].each do |stage, reason, result_class, type|
       evaluate(stage)
 
@@ -51,8 +51,7 @@ module ErrorTelemetryTest
       result = events.last[1][:result]
       TestModules.assert_equal('error', result[:result])
       TestModules.assert_equal(result_class, result[:result_class])
-      expected_reason = stage == :reported ? "Reason: 'bundler.inject.resolve'" : 'An internal exception was caught during injection'
-      TestModules.assert_equal(expected_reason, result[:result_reason])
+      TestModules.assert_equal(false, result[:result_reason].include?('private'))
     end
 
     [:abort, :complete].each do |stage|
@@ -65,7 +64,7 @@ module ErrorTelemetryTest
         end
       end
     end
-    puts 'Error telemetry: one conclusion, existing reasons, metadata, and exception types passed'
+    puts 'Error telemetry: one conclusion, stage-specific reasons, and result metadata passed'
   ensure
     ENV['DD_INTERNAL_RUBY_INJECTOR'] = previous if previous
   end

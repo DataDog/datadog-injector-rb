@@ -33,6 +33,26 @@ module ContextIsolationTest
       return
     end
 
+    # Results cross as plain strings, whatever string subclass or state the child returned.
+    value = Context.isolate do
+      Object.const_set(:ChildOnlyText, Class.new(String))
+      text = ChildOnlyText.new('child text')
+      text.instance_variable_set(:@unmarshallable, proc {})
+      rendered = Object.new
+      def rendered.to_s
+        text = ChildOnlyText.new('rendered')
+        def text.extra; end
+        text
+      end
+      [text, { text => rendered }]
+    end
+    TestModules.assert_equal(false, Object.const_defined?(:ChildOnlyText))
+    TestModules.assert_equal(['child text', { 'child text' => 'rendered' }], value)
+    [value[0], value[1].keys.first, value[1].values.first].each do |text|
+      TestModules.assert_equal(String, text.class)
+      TestModules.assert_equal([], text.instance_variables)
+    end
+
     boxed = error do
       # Neither the original class, its superclass, nor its cause exists in the parent.
       Object.const_set(:ChildOnlyErrors, Module.new)
@@ -106,7 +126,9 @@ module ContextIsolationTest
         end
         if method == :backtrace
           # Ruby 1.8 itself cannot raise an exception with a broken backtrace reader.
-          Context::IsolatedError.capture(type.new('original failure'))
+          exception = type.new('original failure')
+          exception.set_backtrace(['original.rb:1'])
+          Context::IsolatedError.capture(exception)
         else
           raise type, 'original failure'
         end
@@ -117,13 +139,43 @@ module ContextIsolationTest
                 error(&block)
               end
       TestModules.assert_equal(false, Object.const_defined?(:ChildDiagnosticErrors))
-      TestModules.assert_equal('unknown', boxed.original_class)
-      TestModules.assert_equal([], boxed.original_ancestors)
-      TestModules.assert_equal('Exception diagnostics could not be captured', boxed.original_message)
+      # Only the part read through the raising method is replaced.
+      TestModules.assert_equal('ChildDiagnosticErrors::Failure', boxed.original_class)
+      TestModules.assert_equal(['ChildDiagnosticErrors::Failure', 'StandardError'], boxed.original_ancestors.take(2))
+      message = if method == :message
+                  'Exception diagnostics could not be captured (ChildDiagnosticErrors::CaptureFailure: diagnostic access failed)'
+                else
+                  'original failure'
+                end
+      TestModules.assert_equal(message, boxed.original_message)
+      TestModules.assert_equal(method == :backtrace, boxed.backtrace.nil?)
       TestModules.assert_equal([], boxed.causes)
-      TestModules.assert_equal(true, boxed.causes_truncated)
+      TestModules.assert_equal([:cause, :respond_to?].include?(method), boxed.causes_truncated)
       TestModules.assert_equal(nil, boxed.cause) if boxed.respond_to?(:cause)
     end
+
+    # The reason for an unreadable message can be unreadable too.
+    boxed = error do
+      Object.const_set(:ChildMessageErrors, Module.new)
+      ChildMessageErrors.const_set(:Unreadable, Class.new(StandardError))
+      ChildMessageErrors::Unreadable.send(:define_method, :message) { raise ChildMessageErrors::Unreadable }
+      raise ChildMessageErrors::Unreadable
+    end
+    TestModules.assert_equal('ChildMessageErrors::Unreadable', boxed.original_class)
+    TestModules.assert_equal('Exception diagnostics could not be captured (ChildMessageErrors::Unreadable)', boxed.original_message)
+
+    # A cause that cannot be walked keeps the snapshots already taken.
+    boxed = error do
+      type = Class.new(StandardError) { attr_accessor :cause }
+      broken = type.new('broken link')
+      def broken.cause; raise 'unwalkable'; end
+      exception = type.new('outer')
+      exception.cause = broken
+      raise exception
+    end
+    TestModules.assert_equal('outer', boxed.original_message)
+    TestModules.assert_equal(['broken link'], boxed.causes.map { |cause| cause[:message] })
+    TestModules.assert_equal(true, boxed.causes_truncated)
 
     boxed = error do
       exception = StandardError.new('cycle')

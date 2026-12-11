@@ -5,7 +5,8 @@ extracting methods, or maintaining a copied implementation:
 
 - `src/mod/injector.rb`: `Err`, exception wrappers, failure tuple construction,
   and optional wrapper-cause selection.
-- `src/mod/context.rb`: exception snapshots and `IsolatedError` construction.
+- `src/mod/context.rb`: exception snapshots, `IsolatedError` construction,
+  and the pre-mutation boot snapshot.
 - `src/mod/report.rb`: exception-type selection and result metadata, using
   the same import contracts as the injector.
 
@@ -112,12 +113,15 @@ unchecked:
 
 - Bundler dependency/resolution/checksum objects and version-specific APIs,
   except the selected settings path and temporary overrides described below.
-- The nested environment/context hash and the generic Marshal result protocol.
+- The nested runtime/Bundler objects and the generic Marshal result protocol.
 - The runtime loader and the implementations of the log, process, Bundler,
   Ruby, and runtime helper modules. Their imported APIs are declared once,
   but their bodies are not checked by this pilot.
 
 The context and report method bodies now share their callers' contracts.
+The boot record and selection-required flag have explicit shared types.
+Caller probes check that the guard consumes this context and produces the
+reporter's guard-record shape; the guard implementation remains unchecked.
 Strict assignment diagnostics reject binding an imported constant to the
 wrong declared module type; that diagnostic is only a hidden hint under
 Steep's default profile. The import mapping still describes, rather than
@@ -164,8 +168,8 @@ These declarations check the injector's calls, not Bundler's implementations.
 hook, launcher detection, selected-root loader, and specification registration
 remain runtime-tested provider behaviour. The private `require!` call through
 `send` is also dynamic, not a statically verified provider call. The full
-Bundler status record and injection context remain unchecked; these narrow
-settings contracts do not make their other fields precise.
+Bundler status and nested runtime/context leaves remain unchecked; the shared
+boot record and selection-required flag are separate typed facts.
 
 ## Negative controls
 
@@ -201,6 +205,12 @@ and introduces one defect at a time:
     require `Ruby::ArgumentTypeMismatch`.
 18. Pass an integer as the temporary bundle path; require
     `Ruby::ArgumentTypeMismatch`.
+19. Put an integer in the inherited injector string; require
+    `Ruby::MethodBodyTypeMismatch`.
+20. Call a string method on the imported setup-marker boolean; require
+    `Ruby::NoMethod`.
+21. Pass boot facts instead of the full guard context; require
+    `Ruby::ArgumentTypeMismatch`.
 
 For ordinary source defects, the runner requires exactly the expected source
 diagnostics and failure exit status. A control may expect several diagnostics;
@@ -230,6 +240,6 @@ contracts explicit:
 - Fetch the sole abort reason explicitly after the one-element guard; Steep
   does not narrow `Array#first` from an array-length check.
 
-The next useful extension would be a typed context record and additional
-checked providers, without treating runtime loader identity as statically
-proven.
+The next useful extension would be precise nested context records and
+additional checked providers, without treating runtime loader identity as
+statically proven.

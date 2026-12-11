@@ -7,6 +7,7 @@ RUNTIME = import 'runtime'
 
 class IsolatedError < StandardError
   MAX_CHAIN_LENGTH = 16
+  UNREADABLE = 'Exception diagnostics could not be captured'
 
   attr_reader :original_class, :original_ancestors, :original_message, :causes, :causes_truncated
 
@@ -16,29 +17,60 @@ class IsolatedError < StandardError
 
     while exception.is_a?(Exception) && exceptions.length < MAX_CHAIN_LENGTH && !seen.any? { |previous| previous.equal?(exception) }
       seen << exception
-      # Copy strings too: subclasses and instance variables can reference child-only objects.
-      exceptions << {
-        :class_name => String.new(exception.class.name || exception.class.to_s),
-        :ancestors => exception.class.ancestors.map { |type| String.new(type.name || type.to_s) },
-        :message => String.new(exception.message.to_s),
-        :backtrace => (backtrace = exception.backtrace) && backtrace.map { |line| String.new(line.to_s) },
-      }
+      exceptions << snapshot(exception)
       exception = exception.respond_to?(:cause) ? exception.cause : nil
     end
 
     { :exceptions => exceptions, :truncated => !!exception }
   rescue Exception
-    # Diagnostic methods are user code too. Never let their exceptions cross Marshal.
+    # Walking the chain runs user code too. Keep the snapshots already taken.
+    if exceptions.empty?
+      exceptions << { :class_name => 'unknown', :ancestors => [], :message => UNREADABLE, :backtrace => nil }
+    end
+    { :exceptions => exceptions, :truncated => true }
+  end
+
+  # Diagnostic methods are user code and any of them can raise. Read each one
+  # separately, so that a failure only replaces its own part with fixed text.
+  # Unbound methods keep an overridden `class`, `name`, or `ancestors` out of
+  # the way. Copy strings too: subclasses and instance variables can reference
+  # child-only objects.
+  def self.snapshot(exception)
+    type = Kernel.instance_method(:class).bind(exception).call
     {
-      :exceptions => [{
-        :class_name => 'unknown',
-        :ancestors => [],
-        :message => 'Exception diagnostics could not be captured',
-        :backtrace => nil,
-      }],
-      :truncated => true,
+      :class_name => diagnostic { name_of(type) } || 'unknown',
+      :ancestors => diagnostic { Module.instance_method(:ancestors).bind(type).call.map { |ancestor| name_of(ancestor) } } || [],
+      :message => message_of(exception),
+      :backtrace => diagnostic { (backtrace = exception.backtrace) && backtrace.map { |line| String.new(line.to_s) } },
     }
   end
+
+  def self.diagnostic
+    yield
+  rescue Exception
+    nil
+  end
+
+  def self.name_of(type)
+    String.new(Module.instance_method(:name).bind(type).call || Module.instance_method(:to_s).bind(type).call)
+  end
+
+  # An unreadable message is replaced by why it could not be read.
+  def self.message_of(exception)
+    error = begin
+              return String.new(exception.message.to_s)
+            rescue Exception => e
+              e
+            end
+
+    # Leave rescue before reading the failure, as `isolate` does.
+    type = name_of(Kernel.instance_method(:class).bind(error).call)
+    text = diagnostic { String.new(error.message.to_s) }
+    reason = text ? "#{type}: #{text}" : type
+    "#{UNREADABLE} (#{reason})"
+  end
+
+  private_class_method :snapshot, :diagnostic, :name_of, :message_of
 
   def initialize(data)
     original = data[:exceptions].first
@@ -79,16 +111,21 @@ class << self
     value
   end
 
+  # Copy strings: a subclass, instance variable, or singleton method may fail
+  # to dump in the child, name a class the parent lacks, or run code as the
+  # parent loads it.
   def primitive(val)
     case val
-    when String, Symbol, Integer, Float, TrueClass, FalseClass, NilClass
+    when String
+      String.new(val)
+    when Symbol, Integer, Float, TrueClass, FalseClass, NilClass
       val
     when Array
       val.map { |v| primitive(v) }
     when Hash
       Hash[val.map { |k, v| [primitive(k), primitive(v)] }]
     else
-      val.to_s
+      String.new(val.to_s)
     end
   end
   private :primitive

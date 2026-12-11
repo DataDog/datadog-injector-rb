@@ -1,9 +1,6 @@
 # A static name for the anonymous module in which this source is evaluated.
 module InjectorScope
-  def self.import: ("log") -> singleton(LOG)
-            | ("context") -> singleton(CONTEXT)
-            | ("bundler") -> singleton(BUNDLER)
-            | ("report") -> singleton(REPORT)
+  extend Imports::Loader
 
   def self.call: (untyped context) -> untyped
   def self.options_for: (untyped spec) -> Hash[String, bool | String]
@@ -11,26 +8,10 @@ module InjectorScope
   def self.original_exception: (Exception exception) -> Exception?
 end
 
-module LOG
-  def self.info: () { () -> String } -> untyped
-  def self.debug: () { () -> String } -> untyped
-end
-
-module CONTEXT
-  def self.isolate: () { () -> untyped } -> untyped
-
-  class IsolatedError < StandardError
-    MAX_CHAIN_LENGTH: Integer
-  end
-end
-
-module BUNDLER
-  def self.patch!: () -> void
-end
-
-module REPORT
-  def self.error_type: (Exception?) -> String
-end
+LOG: singleton(Imports::Log)
+CONTEXT: singleton(Imports::Context)
+BUNDLER: singleton(Imports::Bundler)
+REPORT: singleton(Imports::Report)
 
 # Bundler's version-dependent resolution and checksum APIs are outside this pilot.
 module Bundler

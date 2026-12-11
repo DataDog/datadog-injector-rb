@@ -1,3 +1,4 @@
+# Shared identity for the context provider's exception and its imported aliases.
 class IsolatedError < StandardError
   MAX_CHAIN_LENGTH: Integer
 

@@ -271,6 +271,22 @@ class << self
     package_gem_home = context[:inject][:ruby][:package][:gem_home]
     package_lockfile = context[:inject][:ruby][:package][:lockfile]
 
+    # determine output paths
+    out = context[:fs][:target]
+
+    # TODO: hash path + content to detect changes
+    datadog_gemfile  = File.join(out, 'datadog.gemfile')
+    datadog_lockfile = File.join(out, 'datadog.gemfile.lock')
+
+    # Other processes may be using the generated files. Prepare private
+    # copies and rename them into place, so that none sees them partly written.
+    # A child inheriting the generated bundle selects with it as its Gemfile:
+    # with nothing missing, its copy comes out identical and is discarded.
+    # @type var staged_gemfile: String?
+    # @type var staged_lockfile: String?
+    staged_gemfile  = "#{datadog_gemfile}.#{Process.pid}.#{Random.new_seed.to_s(36)}"
+    staged_lockfile = "#{staged_gemfile}.lock"
+
     # TODO: capture stdout+stderr
     gemfile, err, msg, cause, error_type = CONTEXT.isolate do
       # Select Bundler before replacing discovery paths: its installed version
@@ -283,25 +299,13 @@ class << self
       app_gemfile  = context[:bundler][:gemfile]
       app_lockfile = context[:bundler][:lockfile]
 
-      # determine output paths
-      out = context[:fs][:target]
-
-      # TODO: hash path + content to detect changes
-      datadog_gemfile  = File.join(out, 'datadog.gemfile')
-      datadog_lockfile = File.join(out, 'datadog.gemfile.lock')
-
       # TODO: this could be gathered in context
       # list gems packaged for injection
       package_locked = Bundler::LockfileParser.new(Bundler.read_file(package_lockfile))
 
       begin
-        # A process selecting with the generated Gemfile itself would truncate
-        # it while other processes read it. Injection leaves it untouched when
-        # nothing is missing.
-        unless app_gemfile.to_s == datadog_gemfile
-          File.write(datadog_gemfile, File.read(app_gemfile))
-          File.write(datadog_lockfile, File.read(app_lockfile))
-        end
+        File.write(staged_gemfile, File.read(app_gemfile))
+        File.write(staged_lockfile, File.read(app_lockfile))
       rescue StandardError => e
         # Return through the isolation envelope, rather than unwinding the child process.
         next failure('fs.write', e)
@@ -313,15 +317,15 @@ class << self
       injector = Bundler::Injector.new(gems)
       injector.singleton_class.prepend(Patch::Injector)
 
-      begin
+      failed = begin
         injector.inject(
-          Pathname.new(datadog_gemfile),
-          Pathname.new(datadog_lockfile),
+          Pathname.new(staged_gemfile),
+          Pathname.new(staged_lockfile),
           package_locked,
           package_lockfile
         )
 
-        [datadog_gemfile, nil]
+        nil
       rescue Patch::Injector::GemfileEvalError => e
         failure('bundler.inject.gemfile.eval', e)
       rescue Patch::Injector::GemfileInjectError => e
@@ -337,6 +341,18 @@ class << self
       rescue StandardError => e
         failure('bundler.inject.unknown', e)
       end
+      next failed if failed
+
+      begin
+        # Bundler reads a Gemfile before its lockfile. Publishing the lockfile
+        # first means a reader never pairs the new Gemfile with an old lock.
+        publish(staged_lockfile, datadog_lockfile)
+        publish(staged_gemfile, datadog_gemfile)
+      rescue StandardError => e
+        next failure('fs.write', e)
+      end
+
+      [datadog_gemfile, nil]
     end
 
     ENV['DD_INTERNAL_RUBY_INJECTOR'] = 'false'
@@ -429,7 +445,21 @@ class << self
     end
 
     [true, nil]
+  ensure
+    # Only a failed or interrupted preparation leaves its private copies.
+    [staged_gemfile, staged_lockfile].each { |path| File.unlink(path) if path && File.file?(path) }
   end
+
+  # Replace generated files by renaming, and only when they change: other
+  # processes may be reading them.
+  def publish(staged, path)
+    if File.file?(path) && File.binread(path) == File.binread(staged)
+      File.unlink(staged)
+    else
+      File.rename(staged, path)
+    end
+  end
+  private :publish
 
   def options_for(spec)
     # @type var options: Hash[String, bool | String]

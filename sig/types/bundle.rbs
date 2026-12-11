@@ -11,20 +11,53 @@ type bundle_boot_context = {
   }
 }
 
+type injector_package = {
+  basepath: String,
+  gem_home: String,
+  lockfile: String,
+  version: String?
+}
+
+type injection_preferences = {
+  preload: Hash[Symbol, untyped],
+  ruby: {
+    package: injector_package,
+    force: Hash[String, bool],
+    resolution: :local | :remote,
+    selection_required: bool
+  }
+}
+
+type injection_ruby = {
+  version: String,
+  api_version: String,
+  engine: String,
+  engine_version: String,
+  platform: String,
+  prerelease: bool
+}
+
+type injection_runtime = {
+  fork: bool,
+  spawn: bool,
+  platform: String,
+  version: String,
+  name: String
+}
+
+type injection_entry_context = {
+  boot: bundle_boot_context,
+  inject: injection_preferences,
+  ruby: injection_ruby,
+  runtime: injection_runtime
+}
+
 type injection_context = {
   boot: bundle_boot_context,
-  inject: {
-    preload: Hash[Symbol, untyped],
-    ruby: {
-      package: untyped,
-      force: Hash[String, bool],
-      resolution: :local | :remote,
-      selection_required: bool
-    }
-  },
-  ruby: untyped,
+  inject: injection_preferences,
+  ruby: injection_ruby,
   process: untyped,
   fs: untyped,
-  runtime: untyped,
+  runtime: injection_runtime,
   bundler: untyped
 }

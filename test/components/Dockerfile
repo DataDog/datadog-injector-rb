@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=ghcr.io/datadog/images-rb/engines/ruby:4.0-centos
+ARG BASE_IMAGE=ghcr.io/datadog/images-rb/engines/ruby:4.0-centos-gcc
 FROM ${BASE_IMAGE}
 ARG RUBYGEMS_VERSION
 ARG BUNDLER_VERSION

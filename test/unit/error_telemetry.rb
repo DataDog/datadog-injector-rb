@@ -12,6 +12,11 @@ module ErrorTelemetryTest
     attr_accessor :stage, :events
   end
 
+  # A class whose own `name` raises, so naming it by dispatch fails inside the handler.
+  def self.raising_name_error
+    Class.new(StandardError) { def self.name; raise 'name failed'; end }
+  end
+
   def Context.eval
     isolate { raise Errno::EACCES, 'private context details' } if ErrorTelemetryTest.stage == :context
     {}
@@ -19,6 +24,7 @@ module ErrorTelemetryTest
 
   def Guard.call(context)
     raise NoMethodError, 'unexpected guard failure' if ErrorTelemetryTest.stage == :guard
+    raise ErrorTelemetryTest.raising_name_error, 'guard failure' if ErrorTelemetryTest.stage == :raising_name
     return [{ :reason => 'bundler.unbundled' }] if ErrorTelemetryTest.stage == :abort
     nil
   end
@@ -39,6 +45,7 @@ module ErrorTelemetryTest
       [:context, 'exc.fatal', 'internal_error', 'Errno::EACCES'],
       [:guard, 'exc.fatal', 'internal_error', 'NoMethodError'],
       [:injector, 'exc.fatal', 'internal_error', 'Errno::ENOENT'],
+      [:raising_name, 'exc.fatal', 'internal_error', 'unknown'],
       [:reported, 'bundler.inject.resolve', 'unknown', 'Bundler::GemNotFound'],
     ].each do |stage, reason, result_class, type|
       evaluate(stage)

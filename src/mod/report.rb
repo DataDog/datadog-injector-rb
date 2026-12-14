@@ -24,8 +24,10 @@ class << self
   # handlers and a class's own `name` may raise; a raise there would escape them.
   def class_name(exception)
     type = Kernel.instance_method(:class).bind(exception).call
+    name = Module.instance_method(:name).bind(type).call
 
-    Module.instance_method(:name).bind(type).call
+    # Ruby 1.8 names an anonymous class "" rather than nil.
+    name == '' ? nil : name
   rescue StandardError
     nil
   end

@@ -1,6 +1,22 @@
 # ruby-version-min: 1.8.7
+# @type self: singleton(Imports::Report)
+
+CONTEXT = import 'context'
 
 class << self
+  def error_type(exception)
+    name = if exception.is_a?(CONTEXT::IsolatedError)
+             exception.original_class
+           elsif exception
+             exception.class.name
+           end
+
+    # Anonymous module paths contain process-specific addresses, not stable type names.
+    return 'unknown' unless name && /\A[A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*\z/ =~ name
+
+    String.new(name)
+  end
+
   def class_of(reason)
     case reason
 
@@ -67,7 +83,7 @@ class << self
   end
 
   def aborted(result)
-    reason_class = result.size == 1 ? class_of(result.first[:reason]) : 'multiple_reasons'
+    reason_class = result.size == 1 ? class_of(result.fetch(0)[:reason]) : 'multiple_reasons'
     reason_text = result.map { |r| text_for(r[:reason], r[:value]) }.compact.join(', ')
 
     { :result => 'abort', :result_reason => reason_text, :result_class => reason_class }

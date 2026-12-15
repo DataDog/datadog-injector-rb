@@ -1,31 +1,86 @@
 # ruby-version-min: 1.8.7
+# @type self: singleton(Imports::Context)
 
 PROCESS = import 'process'
 BUNDLER = import 'bundler'
 RUBY = import 'ruby'
 RUNTIME = import 'runtime'
 
+class IsolatedError < StandardError
+  # @dynamic original_class, original_ancestors, original_message, causes, causes_truncated
+  MAX_CHAIN_LENGTH = 16
+
+  attr_reader :original_class, :original_ancestors, :original_message, :causes, :causes_truncated
+
+  def self.capture(exception)
+    # @type var exception: Exception?
+    exceptions = [] #: Array[exception_snapshot]
+    seen = [] #: Array[Exception]
+
+    while exception.is_a?(Exception) && exceptions.length < MAX_CHAIN_LENGTH && !seen.any? { |previous| previous.equal?(exception) }
+      seen << exception
+      # Copy strings too: subclasses and instance variables can reference child-only objects.
+      exceptions << {
+        :class_name => String.new(exception.class.name || exception.class.to_s),
+        :ancestors => exception.class.ancestors.map { |type| String.new(type.name || type.to_s) },
+        :message => String.new(exception.message.to_s),
+        :backtrace => (backtrace = exception.backtrace) && backtrace.map { |line| String.new(line.to_s) },
+      }
+      exception = exception.respond_to?(:cause) ? exception.cause : nil
+    end
+
+    { :exceptions => exceptions, :truncated => !!exception }
+  rescue Exception
+    # Diagnostic methods are user code too. Never let their exceptions cross Marshal.
+    {
+      :exceptions => [{
+        :class_name => 'unknown',
+        :ancestors => [],
+        :message => 'Exception diagnostics could not be captured',
+        :backtrace => nil,
+      }],
+      :truncated => true,
+    }
+  end
+
+  def initialize(data)
+    original = data[:exceptions].fetch(0)
+    @original_class = original[:class_name]
+    @original_ancestors = original[:ancestors]
+    @original_message = original[:message]
+    @causes = data[:exceptions].drop(1)
+    @causes_truncated = data[:truncated]
+    super("#{@original_class}: #{@original_message}")
+    backtrace = original[:backtrace]
+    set_backtrace(backtrace) if backtrace
+  end
+end
+
 class << self
   def isolate(&block)
     # HACK: until context[:bundler] evaluation can be figured out for JRuby
     return block.call unless Process.respond_to?(:fork)
 
-    PROCESS.child_eval do
-      begin
-        $stdout.reopen('/dev/null', 'w')
-        $stderr.reopen('/dev/null', 'w')
+    outcome, value = PROCESS.child_eval do
+      exception = nil
+      result = begin
+                 $stdout.reopen('/dev/null', 'w')
+                 $stderr.reopen('/dev/null', 'w')
 
-        result = primitive(block.call)
-      rescue Exception => e
-        exc = StandardError.new "#{e.class.name}: #{e.message}"
-        exc.set_backtrace(e.backtrace)
-      end
+                 [:ok, primitive(block.call)]
+               rescue Exception => e
+                 exception = e
+                 nil
+               end
 
-      # raise outside of rescue to not set Exception#cause
-      raise exc if exc
-
-      result
+      # Leave rescue before reading diagnostics to avoid attaching implicit causes.
+      exception ? [:error, IsolatedError.capture(exception)] : result
     end
+
+    # Anonymous module classes cannot be marshalled. Box only in the parent.
+    raise IsolatedError.new(value) if outcome == :error
+
+    value
   end
 
   def primitive(val)
@@ -79,13 +134,16 @@ class << self
 
   def eval
     bundler = isolate { BUNDLER.status }
+    force = {} #: Hash[String, bool]
+    ENV['DD_INTERNAL_RUBY_INJECTOR_FORCE'].to_s.split(',').each { |name| force[name.strip] = true }
+    preload = {} #: Hash[Symbol, untyped]
 
     {
       :inject => {
-        :preload => {},
+        :preload => preload,
         :ruby => {
           :package => package,
-          :force => Hash[ENV['DD_INTERNAL_RUBY_INJECTOR_FORCE'].tap { |s| break(s && s.split(',').map(&:strip) || []) }.map { |k| [k, true] }],
+          :force => force,
           :resolution => ENV['DD_INTERNAL_RUBY_INJECTOR_RESOLUTION'] == 'remote' ? :remote : :local,
         },
       },

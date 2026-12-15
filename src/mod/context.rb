@@ -14,10 +14,8 @@ class IsolatedError < StandardError
 
   def self.capture(exception)
     # @type var exception: Exception?
-    # @type var exceptions: Array[exception_snapshot]
-    exceptions = []
-    # @type var seen: Array[Exception]
-    seen = []
+    exceptions = [] #: Array[exception_snapshot]
+    seen = [] #: Array[Exception]
 
     while exception.is_a?(Exception) && exceptions.length < MAX_CHAIN_LENGTH && !seen.any? { |previous| previous.equal?(exception) }
       seen << exception
@@ -54,7 +52,7 @@ class IsolatedError < StandardError
     @causes_truncated = data[:truncated]
     super("#{@original_class}: #{@original_message}")
     backtrace = original[:backtrace]
-    backtrace ? set_backtrace(backtrace) : set_backtrace(nil)
+    set_backtrace(backtrace) if backtrace
   end
 end
 
@@ -136,8 +134,7 @@ class << self
 
   def eval
     bundler = isolate { BUNDLER.status }
-    # @type var force: Hash[String, bool]
-    force = {}
+    force = {} #: Hash[String, bool]
     ENV['DD_INTERNAL_RUBY_INJECTOR_FORCE'].to_s.split(',').each { |name| force[name.strip] = true }
     preload = {} #: Hash[Symbol, untyped]
 

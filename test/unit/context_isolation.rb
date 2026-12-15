@@ -19,6 +19,9 @@ module ContextIsolationTest
       TestModules.assert_equal(value, Context.isolate { value })
     end
 
+    snapshot = Context::IsolatedError.capture(StandardError.new('not raised'))
+    TestModules.assert_equal(nil, Context::IsolatedError.new(snapshot).backtrace)
+
     unless Process.respond_to?(:fork)
       original = RuntimeError.new('no fork')
       caught = false

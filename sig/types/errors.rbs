@@ -1,0 +1,20 @@
+type exception_snapshot = {
+  class_name: String,
+  ancestors: Array[String],
+  message: String,
+  backtrace: Array[String]?
+}
+
+type exception_data = {
+  exceptions: Array[exception_snapshot],
+  truncated: bool
+}
+
+type error_details = [String, String, String?]
+type isolated_failure = [nil, String, String, String?, String]
+
+type result_report = {
+  result: "abort" | "error" | "success",
+  result_reason: String?,
+  result_class: String?
+}

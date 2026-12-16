@@ -132,6 +132,9 @@ This project optionally uses Nix for simple development environment management. 
 1. [Install Nix](https://nixos.org/download/) if you haven't already
 2. Run `nix develop` (or its older incantation `nix-shell`)
 
+The [RBS/Steep pilot](tools/typing/README.md) checks exception reporting and
+snapshot contracts with development-only dependencies.
+
 ### Exceptions across process isolation
 
 `context.isolate` transports successful values and failures in separate result
@@ -161,6 +164,30 @@ string-convertible diagnostic messages are converted to plain strings.
 Successful values are reduced to arrays, hashes, symbols, numbers, booleans,
 nil, and strings. Strings, including the `to_s` of anything else, cross as plain
 `String` copies, without a subclass, instance variables, or singleton methods.
+
+### Exception types
+
+Each `library_entrypoint.error` point also carries exactly one `error_type` tag,
+without changing its existing reason or result metadata:
+
+```text
+reason:bundler.inject.resolve
+error_type:Bundler::GemNotFound
+```
+
+The selection rule is:
+
+- Unwrap the single `InjectionError` wrapper added by our injector, selecting
+  its cause. Other exception wrappers keep their own type.
+- For an `IsolatedError`, use the captured original class name.
+- Otherwise, use the exception's class name without walking its causes.
+- Use `unknown` for missing exceptions or names outside an ASCII Ruby constant
+  path, including anonymous classes and module paths containing object addresses.
+
+For example, `reason:exc.fatal` can now be accompanied by
+`error_type:NoMethodError`. A third-party wrapper retains its own type.
+Messages and backtraces are not included in tags. Start, abort, and completion
+points do not carry `error_type`.
 
 ## License
 

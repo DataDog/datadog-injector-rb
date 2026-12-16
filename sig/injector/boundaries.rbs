@@ -1,0 +1,58 @@
+# A static name for the anonymous module in which this source is evaluated.
+module InjectorScope
+  extend Imports::Loader
+
+  def self.call: (untyped context) -> untyped
+  def self.options_for: (untyped spec) -> Hash[String, bool | String]
+  def self.failure: (String reason, Exception exception) -> isolated_failure
+  def self.original_exception: (Exception exception) -> Exception?
+end
+
+LOG: singleton(Imports::Log)
+CONTEXT: singleton(Imports::Context)
+BUNDLER: singleton(Imports::Bundler)
+REPORT: singleton(Imports::Report)
+
+# Bundler's version-dependent resolution and checksum APIs are outside this pilot.
+module Bundler
+  VERSION: String
+  def self.settings: () -> untyped
+  def self.root: () -> Pathname
+  def self.local_platform: () -> untyped
+  def self.reset_paths!: () -> void
+  def self.read_file: (String) -> String
+
+  class GemNotFound < StandardError
+  end
+
+  class Dsl
+    def eval_gemfile: (*untyped) -> untyped
+    def to_definition: (*untyped) -> untyped
+    def dependencies: () -> Array[untyped]
+  end
+
+  class Injector
+    INJECTED_GEMS: String
+    def initialize: (Array[untyped]) -> void
+    def build_gem_lines: (bool) -> String
+    def append_to: (Pathname, String) -> void
+    def inject: (Pathname, Pathname, untyped, String) -> Array[untyped]
+  end
+
+  class LockfileParser
+    def initialize: (String) -> void
+    def specs: () -> Array[untyped]
+  end
+
+  class Dependency
+    def initialize: (String, String, Hash[String, bool | String]) -> void
+  end
+
+  class Checksum
+    def self.from_lock: (String, String?) -> untyped
+  end
+end
+
+class Gem::Platform
+  RUBY: String
+end

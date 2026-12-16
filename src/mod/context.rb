@@ -1,4 +1,5 @@
 # ruby-version-min: 1.8.7
+# @type self: singleton(Imports::Context)
 
 PROCESS = import 'process'
 BUNDLER = import 'bundler'
@@ -6,6 +7,7 @@ RUBY = import 'ruby'
 RUNTIME = import 'runtime'
 
 class IsolatedError < StandardError
+  # @dynamic original_class, original_ancestors, original_message, causes, causes_truncated
   MAX_CHAIN_LENGTH = 16
   UNREADABLE = 'Exception diagnostics could not be captured'
   CLASS_METHOD = Kernel.instance_method(:class)
@@ -16,8 +18,10 @@ class IsolatedError < StandardError
   attr_reader :original_class, :original_ancestors, :original_message, :causes, :causes_truncated
 
   def self.capture(exception)
+    # @type var exception: Exception?
+    # @type var exceptions: Array[exception_snapshot]
     exceptions = []
-    seen = []
+    seen = [] #: Array[Exception]
 
     while exception.is_a?(Exception) && exceptions.length < MAX_CHAIN_LENGTH && !seen.any? { |previous| previous.equal?(exception) }
       seen << exception
@@ -77,14 +81,15 @@ class IsolatedError < StandardError
   private_class_method :snapshot, :diagnostic, :name_of, :message_of
 
   def initialize(data)
-    original = data[:exceptions].first
+    original = data[:exceptions].fetch(0)
     @original_class = original[:class_name]
     @original_ancestors = original[:ancestors]
     @original_message = original[:message]
     @causes = data[:exceptions].drop(1)
     @causes_truncated = data[:truncated]
     super("#{@original_class}: #{@original_message}")
-    set_backtrace(original[:backtrace])
+    backtrace = original[:backtrace]
+    set_backtrace(backtrace) if backtrace
   end
 end
 
@@ -171,13 +176,16 @@ class << self
 
   def eval
     bundler = isolate { BUNDLER.status }
+    force = {} #: Hash[String, bool]
+    ENV['DD_INTERNAL_RUBY_INJECTOR_FORCE'].to_s.split(',').each { |name| force[name.strip] = true }
+    preload = {} #: Hash[Symbol, untyped]
 
     {
       :inject => {
-        :preload => {},
+        :preload => preload,
         :ruby => {
           :package => package,
-          :force => Hash[ENV['DD_INTERNAL_RUBY_INJECTOR_FORCE'].tap { |s| break(s && s.split(',').map(&:strip) || []) }.map { |k| [k, true] }],
+          :force => force,
           :resolution => ENV['DD_INTERNAL_RUBY_INJECTOR_RESOLUTION'] == 'remote' ? :remote : :local,
         },
       },

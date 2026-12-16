@@ -1342,7 +1342,7 @@ def main(argv)
                               network: true,
                               title: 'install fixture with injection'
                         elsif group[:command] == 'subdirectory'
-                          run env, 'ruby', '-Csub', '../stub.rb',
+                          run env, *%W[ ruby -Csub ../stub.rb ],
                               engine: group[:engine], version: group[:version],
                               isolated: group[:isolated], network: network, title: 'run fixture from a subdirectory'
                         elsif group[:command] == 'ruby' || group[:command] == 'load'
@@ -1381,7 +1381,7 @@ def main(argv)
             # Verify the original bundle in a fresh process without injection;
             # telemetry alone cannot establish where bundle install put gems.
             installed_env = environment(group).merge('RUBYOPT' => nil)
-            pid, status = run installed_env, 'bundle', 'exec', 'ruby', 'installed.rb',
+            pid, status = run installed_env, *%W[ bundle exec ruby installed.rb ],
                               engine: group[:engine], version: group[:version],
                               isolated: group[:isolated], network: false, title: 'verify installation destination'
             if status.exitstatus != 0

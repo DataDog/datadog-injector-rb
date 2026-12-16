@@ -543,11 +543,20 @@ SUITE = [
         { dependency_files: 'both', startup: 'bundler', env: 'RUBYGEMS_GEMDEPS=gem.deps.rb' },
         { dependency_files: 'both', startup: 'gemdeps', env: 'RUBYGEMS_GEMDEPS=gem.deps.rb' },
         { dependency_files: 'gemdeps', startup: 'gemdeps' },
-        { dependency_files: 'gemdeps', startup: 'bundler' },
       ] => {
         [{ engine: 'ruby', version: '2.6' }, { engine: 'ruby', version: '3.4' }] => [
           'injection should abort',
           'abort reason should include bundler.gemdeps',
+          'gemdeps boot mode should preserve its dependency file',
+          'gemdeps boot mode should preserve instrumentation eligibility',
+          'telemetry should not include error',
+          'reported result type should be abort',
+        ],
+      },
+      { dependency_files: 'gemdeps', startup: 'bundler' } => {
+        [{ engine: 'ruby', version: '2.6' }, { engine: 'ruby', version: '3.4' }] => [
+          'injection should abort',
+          'abort reason should include bundler.unrequested',
           'gemdeps boot mode should preserve its dependency file',
           'gemdeps boot mode should preserve instrumentation eligibility',
           'telemetry should not include error',
@@ -1034,6 +1043,10 @@ end
 
 example 'abort reason should include bundler.gemdeps' do |context|
   context.telemetry.any? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.abort' && p['tags'].include?('reason:bundler.gemdeps') } }
+end
+
+example 'abort reason should include bundler.unrequested' do |context|
+  context.telemetry.any? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.abort' && p['tags'].include?('reason:bundler.unrequested') } }
 end
 
 example 'abort reason should include bundler.unlocked' do |context|

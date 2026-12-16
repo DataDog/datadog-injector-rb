@@ -154,6 +154,46 @@ module ContextIsolationTest
       TestModules.assert_equal(nil, boxed.cause) if boxed.respond_to?(:cause)
     end
 
+    # Gemfile code can replace core readers after the bootstrap captured them.
+    type = Class.new(StandardError)
+    name = type.name || type.to_s
+    boxed = error do
+      [[Kernel, :class], [Module, :name], [Module, :ancestors], [Module, :to_s]].each do |owner, method|
+        owner.send(:define_method, method) { raise 'core reader replaced' }
+      end
+      raise type, 'original failure'
+    end
+    TestModules.assert_equal(name, boxed.original_class)
+    TestModules.assert_equal([name, 'StandardError'], boxed.original_ancestors.take(2))
+    TestModules.assert_equal('original failure', boxed.original_message)
+    TestModules.assert_equal(false, boxed.causes_truncated)
+
+    # Failure to describe a broken message must not discard the original snapshot.
+    boxed = error do
+      Object.const_set(:ChildUnreadableNameErrors, Module.new)
+      ChildUnreadableNameErrors.const_set(:Failure, Class.new(StandardError))
+      ChildUnreadableNameErrors.const_set(:Original, Class.new(StandardError) { attr_accessor :cause })
+      ChildUnreadableNameErrors::Original.send(:define_method, :message) do
+        raise ChildUnreadableNameErrors::Failure, 'diagnostic access failed'
+      end
+      reader = Context::IsolatedError.method(:name_of)
+      owner = class << Context::IsolatedError; self; end
+      owner.send(:define_method, :name_of) do |type|
+        raise 'failure class name unreadable' if type.equal?(ChildUnreadableNameErrors::Failure)
+        reader.call(type)
+      end
+      original = ChildUnreadableNameErrors::Original.new('original failure')
+      original.set_backtrace(['original.rb:1'])
+      original.cause = StandardError.new('readable cause')
+      raise original
+    end
+    TestModules.assert_equal('ChildUnreadableNameErrors::Original', boxed.original_class)
+    TestModules.assert_equal(['ChildUnreadableNameErrors::Original', 'StandardError'], boxed.original_ancestors.take(2))
+    TestModules.assert_equal('Exception diagnostics could not be captured (unknown: diagnostic access failed)', boxed.original_message)
+    TestModules.assert_equal(['original.rb:1'], boxed.backtrace)
+    TestModules.assert_equal(['readable cause'], boxed.causes.map { |cause| cause[:message] })
+    TestModules.assert_equal(false, boxed.causes_truncated)
+
     # The reason for an unreadable message can be unreadable too.
     boxed = error do
       Object.const_set(:ChildMessageErrors, Module.new)

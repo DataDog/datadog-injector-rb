@@ -8,6 +8,10 @@ RUNTIME = import 'runtime'
 class IsolatedError < StandardError
   MAX_CHAIN_LENGTH = 16
   UNREADABLE = 'Exception diagnostics could not be captured'
+  CLASS_METHOD = Kernel.instance_method(:class)
+  NAME_METHOD = Module.instance_method(:name)
+  ANCESTORS_METHOD = Module.instance_method(:ancestors)
+  TO_S_METHOD = Module.instance_method(:to_s)
 
   attr_reader :original_class, :original_ancestors, :original_message, :causes, :causes_truncated
 
@@ -36,10 +40,10 @@ class IsolatedError < StandardError
   # the way. Copy strings too: subclasses and instance variables can reference
   # child-only objects.
   def self.snapshot(exception)
-    type = Kernel.instance_method(:class).bind(exception).call
+    type = CLASS_METHOD.bind(exception).call
     {
       :class_name => diagnostic { name_of(type) } || 'unknown',
-      :ancestors => diagnostic { Module.instance_method(:ancestors).bind(type).call.map { |ancestor| name_of(ancestor) } } || [],
+      :ancestors => diagnostic { ANCESTORS_METHOD.bind(type).call.map { |ancestor| name_of(ancestor) } } || [],
       :message => message_of(exception),
       :backtrace => diagnostic { (backtrace = exception.backtrace) && backtrace.map { |line| String.new(line.to_s) } },
     }
@@ -52,7 +56,7 @@ class IsolatedError < StandardError
   end
 
   def self.name_of(type)
-    String.new(Module.instance_method(:name).bind(type).call || Module.instance_method(:to_s).bind(type).call)
+    String.new(NAME_METHOD.bind(type).call || TO_S_METHOD.bind(type).call)
   end
 
   # An unreadable message is replaced by why it could not be read.
@@ -64,7 +68,7 @@ class IsolatedError < StandardError
             end
 
     # Leave rescue before reading the failure, as `isolate` does.
-    type = name_of(Kernel.instance_method(:class).bind(error).call)
+    type = diagnostic { name_of(CLASS_METHOD.bind(error).call) } || 'unknown'
     text = diagnostic { String.new(error.message.to_s) }
     reason = text ? "#{type}: #{text}" : type
     "#{UNREADABLE} (#{reason})"

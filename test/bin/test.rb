@@ -1424,7 +1424,7 @@ def main(argv, fixtures: nil)
                         elsif group[:command] == 'ruby' || group[:command] == 'load'
                           # Ruby's exec path starts a fresh VM and can hide stale
                           # RubyGems state. Exercise setup in the injected VM too.
-                          command = (group[:command] == 'ruby' ? %W[ ruby ] : %w[ bundle exec ]) << (group[:script] || 'stub.rb')
+                          command = (group[:command] == 'ruby' ? %W[ ruby ] : %w[ bundle exec ]) << "./#{group[:script] || 'stub.rb'}"
                           run env, *command,
                               engine: group[:engine], version: group[:version],
                               isolated: group[:isolated],

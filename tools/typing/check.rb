@@ -84,9 +84,39 @@ module TypeCheck
     ),
     Mutation.new(
       'internal checker failure', 'src/mod/context.rb',
-      'singleton(ContextScope)',
+      'singleton(Imports::Context)',
       'singleton(MissingContextScope)',
       :internal_error
+    ),
+    Mutation.new(
+      'invalid imported argument', 'src/mod/injector.rb',
+      'REPORT.error_type(original_exception(exception))',
+      'REPORT.error_type(exception.message)',
+      'Ruby::ArgumentTypeMismatch'
+    ),
+    Mutation.new(
+      'invalid imported implementation result', 'src/mod/report.rb',
+      'String.new(name)',
+      '123',
+      'Ruby::MethodBodyTypeMismatch'
+    ),
+    Mutation.new(
+      'incompatible imported implementation arity', 'src/mod/context.rb',
+      'def isolate(&block)',
+      'def isolate(required, &block)',
+      'Ruby::MethodParameterMismatch'
+    ),
+    Mutation.new(
+      'incorrect imported API', 'src/mod/injector.rb',
+      'REPORT.error_type(original_exception(exception))',
+      "import('context').error_type(original_exception(exception))",
+      'Ruby::NoMethod'
+    ),
+    Mutation.new(
+      'invalid result metadata', 'src/mod/report.rb',
+      ":result => 'abort'",
+      ":result => 'aborted'",
+      'Ruby::MethodBodyTypeMismatch'
     ),
   ].freeze
 
@@ -105,6 +135,9 @@ module TypeCheck
       Dir.mktmpdir('typing-', File.join(ROOT, 'tmp')) do |directory|
         # Check the full production files, changing only the defect under test.
         %w[src sig Steepfile].each { |path| FileUtils.cp_r(File.join(ROOT, path), directory) }
+        probe = 'tools/typing/contracts.rb'
+        FileUtils.mkdir_p(File.join(directory, File.dirname(probe)))
+        FileUtils.cp(File.join(ROOT, probe), File.join(directory, probe))
         path = File.join(directory, mutation.path)
         source = File.binread(path)
         unless source.scan(mutation.before).length == 1

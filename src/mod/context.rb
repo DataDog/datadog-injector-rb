@@ -1,5 +1,5 @@
 # ruby-version-min: 1.8.7
-# @type self: singleton(ContextScope)
+# @type self: singleton(Imports::Context)
 
 PROCESS = import 'process'
 BUNDLER = import 'bundler'

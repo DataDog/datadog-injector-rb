@@ -192,11 +192,19 @@ message retains the `OriginalClass: message` format. Runtimes without `fork`
 continue to execute the block directly.
 
 Diagnostic access can itself raise. Capture therefore runs after leaving the
-child's rescue and falls back to a fixed primitive snapshot if any diagnostic
-method fails: class `unknown`, no ancestors or backtrace, the message
-`Exception diagnostics could not be captured`, and a truncated cause chain.
+child's rescue and reads each diagnostic separately, so that one that raises
+only replaces its own part: class `unknown`, no ancestors or backtrace, or the
+message `Exception diagnostics could not be captured` followed by the failure's
+class and, if readable, its message. The class, its name, and its ancestors are
+read through unbound `Kernel` and `Module` methods, which overrides cannot
+intercept. A cause chain that cannot be walked keeps the snapshots already taken
+and is marked truncated.
 Non-exception causes are omitted, with truncation recorded. Nil and other
 string-convertible diagnostic messages are converted to plain strings.
+
+Successful values are reduced to arrays, hashes, symbols, numbers, booleans,
+nil, and strings. Strings, including the `to_s` of anything else, cross as plain
+`String` copies, without a subclass, instance variables, or singleton methods.
 
 ### Exception types
 

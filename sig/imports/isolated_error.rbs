@@ -2,6 +2,10 @@
 class IsolatedError < StandardError
   MAX_CHAIN_LENGTH: Integer
   UNREADABLE: String
+  CLASS_METHOD: UnboundMethod
+  NAME_METHOD: UnboundMethod
+  ANCESTORS_METHOD: UnboundMethod
+  TO_S_METHOD: UnboundMethod
 
   @original_class: String
   @original_ancestors: Array[String]

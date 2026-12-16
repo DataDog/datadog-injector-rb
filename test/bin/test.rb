@@ -1436,11 +1436,11 @@ def main(argv, fixtures: nil)
                               isolated: group[:isolated],
                               network: network,
                               title: 'run fixture stub'
-                         else
-                           # These fixtures must request setup to exercise the
-                           # actual unlocked/unbundled guards, not normal exit.
-                           run env, 'ruby', '-e',
-                               "begin; require 'bundler'; Bundler.setup; rescue StandardError, ScriptError; end; load './stub.rb'",
+                        else
+                          # These fixtures must request setup to exercise the
+                          # actual unlocked/unbundled guards, not normal exit.
+                          code = "begin; require 'bundler'; Bundler.setup; rescue StandardError, ScriptError; end; load './stub.rb'"
+                          run env, *%W[ ruby -e #{code} ],
                               engine: group[:engine], version: group[:version],
                               isolated: group[:isolated],
                               network: network,

@@ -1096,7 +1096,7 @@ def run(*args, engine: nil, version: nil, arch: nil, title: nil, network: true, 
 
     cmd += %W[ --env DD_INTERNAL_RUBY_INJECTOR_LOG_LEVEL ]
 
-    cmd << runtime.fetch(:image, "ghcr.io/datadog/images-rb/engines/#{engine}:#{tag}")
+    cmd << (runtime[:image] || "ghcr.io/datadog/images-rb/engines/#{engine}:#{tag}")
   end
 
   cmd += args

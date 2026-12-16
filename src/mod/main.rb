@@ -61,11 +61,15 @@ class << self
         reasons = guard.entry(status)
       else
         # Probe a restored view in the child; eligibility must precede any
-        # restoration or mutation in the parent.
-        status = if Process.respond_to?(:fork) && (BUNDLER.restoration_pending? || BUNDLER.session?)
+        # restoration or mutation in the parent. That view also drops a new
+        # selection matching RubyGems' dependency-file export before judging
+        # its precedence over Bundler's ordinary discovery.
+        inherited = boot[:inherited][:gemfile]
+        status = if Process.respond_to?(:fork) && (BUNDLER.restoration_pending? || BUNDLER.session? || BUNDLER.gemdeps_selection?(inherited))
                    CONTEXT.isolate do
                      BUNDLER.deactivate! if BUNDLER.session?
                      BUNDLER.restore_environment!
+                     BUNDLER.restore_gemdeps_selection!(inherited)
                      CONTEXT.eval(boot)
                    end
                  else

@@ -150,6 +150,18 @@ class << self
     %w[ORIGINAL_ENABLED ORIGINAL_GEM_HOME ORIGINAL_GEM_PATH].any? { |name| ENV.key?(ENV_PREFIX + name) }
   end
 
+  # RubyGems exports its dependency file before calling setup. A new value
+  # matching that export is checked without treating it as explicit; an
+  # inherited selection or a different later choice remains authoritative.
+  def gemdeps_selection?(inherited)
+    gemfile = ENV['BUNDLE_GEMFILE']
+    !gemfile.nil? && gemfile != inherited && gemfile == gemdeps_file
+  end
+
+  def restore_gemdeps_selection!(inherited)
+    ENV.delete('BUNDLE_GEMFILE') if gemdeps_selection?(inherited)
+  end
+
   def overrides?(settings)
     settings.equal?(@settings) && active?
   end
@@ -407,6 +419,10 @@ class << self
 
   def gemdeps_path
     return if ENV['BUNDLE_GEMFILE'] && !ENV['BUNDLE_GEMFILE'].empty?
+    gemdeps_file
+  end
+
+  def gemdeps_file
     path = ENV['RUBYGEMS_GEMDEPS']
     return if !path || path.empty?
     path = discover_gemdeps if path == '-'

@@ -218,6 +218,41 @@ cases = {
     assert('explicit Gemfile was not authoritative') { status[:gemfile].to_s == path && status[:gemdeps].nil? }
     ENV['BUNDLE_GEMFILE'] = payload[:gemfile_path]
   end,
+  'new dependency-file selections are checked without the RubyGems export' => proc do |adapter, _, payload, _, _|
+    path = File.join(File.dirname(payload[:gemfile_path]), 'gem.deps.rb')
+    File.write(path, payload[:original_gemfile_content])
+    ENV['RUBYGEMS_GEMDEPS'] = '-'
+    observed = nil
+    inherited = nil
+    # Let RubyGems make its own assignment; the deferred check runs at setup.
+    Bundler.singleton_class.send(:define_method, :setup) do
+      observed = [ENV['BUNDLE_GEMFILE'], adapter.gemdeps_selection?(inherited)]
+    end
+    [[nil, nil, path, true], [path, path, path, false],
+     [payload[:gemfile_path], nil, payload[:gemfile_path], false],
+     [path, nil, path, true]].each do |selected, boot, gemfile, exported|
+      ENV.delete('BUNDLE_GEMFILE')
+      ENV['BUNDLE_GEMFILE'] = selected if selected
+      inherited = boot
+      observed = nil
+      Gem.use_gemdeps
+      assert("dependency-file selection #{selected.inspect} from #{boot.inspect} was misattributed") { observed == [gemfile, exported] }
+    end
+    ENV['BUNDLE_GEMFILE'] = path
+    ENV.delete('RUBYGEMS_GEMDEPS')
+    assert('selection without dependency-file mode was attributed to RubyGems') { !adapter.gemdeps_selection?(nil) }
+    ENV['RUBYGEMS_GEMDEPS'] = '-'
+    adapter.restore_gemdeps_selection!(path)
+    assert('inherited selection was removed') { ENV['BUNDLE_GEMFILE'] == path }
+    adapter.restore_gemdeps_selection!(nil)
+    Bundler.reset!
+    status = adapter.status
+    assert('restored view kept the RubyGems export') { !ENV.key?('BUNDLE_GEMFILE') }
+    assert('restored view hid the dependency-file conflict') do
+      status[:gemdeps] == path && status[:gemfile].to_s == payload[:gemfile_path]
+    end
+    ENV['BUNDLE_GEMFILE'] = payload[:gemfile_path]
+  end,
   'single dependency-file discovery remains mutation-free' => proc do |adapter, _, payload, _, _|
     ENV.delete('BUNDLE_GEMFILE')
     ENV['RUBYGEMS_GEMDEPS'] = '-'

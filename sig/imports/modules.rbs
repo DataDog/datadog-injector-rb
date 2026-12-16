@@ -77,6 +77,8 @@ module Imports
     def self.session?: () -> bool
     def self.cached?: () -> bool
     def self.restoration_pending?: () -> bool
+    def self.gemdeps_selection?: (String? inherited) -> bool
+    def self.restore_gemdeps_selection!: (String? inherited) -> void
     def self.overrides?: (untyped settings) -> bool
     def self.current_settings: (untyped settings) -> void
     def self.vendored?: () -> bool?

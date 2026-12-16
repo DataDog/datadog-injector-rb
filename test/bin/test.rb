@@ -1827,7 +1827,10 @@ def main(argv, fixtures: nil)
                               readonly: !!group[:inject],
                               title: 'run fixture stub'
                         else
-                          run env, *%W[ ruby stub.rb ],
+                          # These fixtures must request setup to exercise the
+                          # actual unlocked/unbundled guards, not normal exit.
+                          code = "begin; require 'bundler'; Bundler.setup; rescue StandardError, ScriptError; end; load './stub.rb'"
+                          run env, *%W[ ruby -e #{code} ],
                               engine: group[:engine], version: group[:version],
                               isolated: group[:isolated],
                               network: network,

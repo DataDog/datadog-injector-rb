@@ -7,6 +7,8 @@ module ErrorTelemetryTest
   Guard = TestModules.import('guard')
   Injector = TestModules.import('injector')
   Telemetry = TestModules.import('telemetry')
+  Intent = TestModules.import('intent')
+  Bundler = TestModules.import('bundler')
 
   class << self
     attr_accessor :stage, :events
@@ -21,6 +23,10 @@ module ErrorTelemetryTest
     }
   end
 
+  def Intent.defer
+    yield :requested, nil
+  end
+
   def Guard.call(context)
     raise NoMethodError, 'unexpected guard failure' if ErrorTelemetryTest.stage == :guard
     return [{ :name => 'bundler.bundled', :reason => 'bundler.unbundled.gemfile' }] if ErrorTelemetryTest.stage == :abort
@@ -29,8 +35,12 @@ module ErrorTelemetryTest
 
   def Injector.call(context, cached_payload = nil)
     raise Errno::ENOENT, 'private injection details' if ErrorTelemetryTest.stage == :injector
-    return [true, nil] if ErrorTelemetryTest.stage == :complete
+    return [true, nil] if [:complete, :cached].include?(ErrorTelemetryTest.stage)
     [nil, 'bundler.inject.resolve', 'Bundler::GemNotFound']
+  end
+
+  def Bundler.cached?
+    ErrorTelemetryTest.stage == :cached
   end
 
   def Telemetry.emit(points, options = {})
@@ -94,7 +104,7 @@ module ErrorTelemetryTest
     evaluate(:cached)
     TestModules.assert_equal(2, events.length)
     TestModules.assert_equal([{
-      :name => 'library_entrypoint.complete', :tags => ['reason:internal.skip'],
+      :name => 'library_entrypoint.complete', :tags => [],
     }], events.last[0])
     TestModules.assert_equal('success_cached', events.last[1][:result][:result_class])
 

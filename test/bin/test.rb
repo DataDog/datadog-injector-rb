@@ -1790,7 +1790,9 @@ def main(argv, fixtures: nil)
                               readonly: !!group[:inject],
                               title: 'run fixture in injected process'
                         elsif group[:launch] == 'native-entrypoint'
-                          command = group[:startup] == 'exec' ? ['bundle', 'exec', 'ruby', 'stub.rb'] : ['bundle', 'exec', './stub.rb']
+                          script = group[:script] || 'stub.rb'
+                          command = %W[ bundle exec ] +
+                            (group[:startup] == 'exec' ? %W[ ruby #{script} ] : %W[ ./#{script} ])
                           run env, *command, engine: group[:engine], version: group[:version],
                               network: network, readonly: true, title: 'run native injector entrypoint'
                         elsif group[:launch] == 'gemdeps-precedence'

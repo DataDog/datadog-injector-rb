@@ -2,14 +2,28 @@
 
 require File.expand_path('../support/native_resolutions', File.dirname(__FILE__))
 
-if ENV.key?('DD_TEST_EXPECTED_GEMFILE')
+# `bundle install` loads this probe from RUBYOPT, before deferred activation.
+# Observe the inputs once the installer receives its definition instead.
+# Older refusal fixtures parse this file too; avoid a top-level `return`.
+waiting = ENV['DD_TEST_INSTALL_PROBE'] == 'true' && !defined?(INSTALL_PROBE)
+if waiting
+  INSTALL_PROBE = TracePoint.new(:call) do |event|
+    next unless event.method_id == :install && Module === event.self && event.self.name == 'Bundler::Installer'
+
+    INSTALL_PROBE.disable
+    load __FILE__
+  end
+  INSTALL_PROBE.enable
+end
+
+if !waiting && ENV.key?('DD_TEST_EXPECTED_GEMFILE')
   selected = Bundler.default_gemfile.to_s rescue ''
   puts "injector-probe:gemdeps_selection_matches=#{File.basename(selected) == ENV['DD_TEST_EXPECTED_GEMFILE']}"
   injected = Gem.loaded_specs.key?('datadog')
   puts "injector-probe:gemdeps_instrumentation_matches=#{injected.to_s == ENV['DD_TEST_EXPECTED_DATADOG']}"
 end
 
-if (closed_fd = ENV['DD_TEST_CLOSED_MEMFD'])
+if !waiting && (closed_fd = ENV['DD_TEST_CLOSED_MEMFD'])
   closed = begin
              IO.new(closed_fd.to_i, 'rb', :autoclose => false).fcntl(1034)
              false
@@ -19,7 +33,7 @@ if (closed_fd = ENV['DD_TEST_CLOSED_MEMFD'])
   puts "injector-probe:memfd_closed=#{closed}"
 end
 
-if defined?(Bundler) && ENV['DD_INTERNAL_RUBY_INJECTOR_BUNDLE'] == 'true'
+if !waiting && defined?(Bundler) && ENV['DD_INTERNAL_RUBY_INJECTOR_BUNDLE'] == 'true'
   puts "injector-probe:native_exec=#{ENV['DD_TEST_NATIVE_EXEC']}" if ENV.key?('DD_TEST_NATIVE_EXEC')
   gemfile_path = Bundler.default_gemfile.to_s
   lockfile_path = Bundler.default_lockfile.to_s

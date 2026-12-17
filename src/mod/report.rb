@@ -8,13 +8,29 @@ class << self
     name = if exception.is_a?(CONTEXT::IsolatedError)
              exception.original_class
            elsif exception
-             exception.class.name
+             class_name(exception)
            end
 
     # Anonymous module paths contain process-specific addresses, not stable type names.
     return 'unknown' unless name && /\A[A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*\z/ =~ name
 
     String.new(name)
+  rescue StandardError
+    'unknown'
+  end
+
+  # The name of an exception's class, or nil if it has none.
+  #
+  # `Module#name` is bound rather than dispatched, since this runs inside rescue
+  # handlers and a class's own `name` may raise; a raise there would escape them.
+  def class_name(exception)
+    type = Kernel.instance_method(:class).bind(exception).call
+    name = Module.instance_method(:name).bind(type).call
+
+    # Ruby 1.8 names an anonymous class "" rather than nil.
+    name == '' ? nil : name
+  rescue StandardError
+    nil
   end
 
   def class_of(reason)

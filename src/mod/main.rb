@@ -21,7 +21,7 @@ context = import 'context'
 context_status = begin
                    context.eval
                  rescue StandardError => e
-                   log.info { "inject:fatal at:context exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
+                   log.info { "inject:fatal at:context exc:#{report.class_name(e)},#{e.message.inspect},#{e.backtrace.first.inspect}" }
 
                    telemetry.emit([
                      { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal", "error_type:#{report.error_type(e)}"] },
@@ -40,7 +40,7 @@ unless context_status.nil?
   result = begin
              guard.call(context_status)
            rescue StandardError => e
-             log.info { "inject:fatal at:guard exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
+             log.info { "inject:fatal at:guard exc:#{report.class_name(e)},#{e.message.inspect},#{e.backtrace.first.inspect}" }
 
              telemetry.emit([
                { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal", "error_type:#{report.error_type(e)}"] },
@@ -87,7 +87,7 @@ unless context_status.nil?
                                    # TODO: pass args, e.g context, location, etc...
                                    injector.call(context_status)
                                  rescue StandardError => e
-                                   log.info { "inject:fatal at:injector exc:#{e.class.name},#{e.message.inspect},#{e.backtrace.first.inspect}" }
+                                   log.info { "inject:fatal at:injector exc:#{report.class_name(e)},#{e.message.inspect},#{e.backtrace.first.inspect}" }
 
                                    telemetry.emit([
                                      { :name => 'library_entrypoint.error', :tags => ["reason:exc.fatal", "error_type:#{report.error_type(e)}"] },

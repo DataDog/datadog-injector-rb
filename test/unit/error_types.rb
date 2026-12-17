@@ -11,6 +11,12 @@ module ErrorTypesTest
     attr_accessor :cause
   end
 
+  class RaisingName < StandardError
+    def self.name
+      raise 'name failed'
+    end
+  end
+
   def self.check_failure(exception, type)
     result = Injector.send(:failure, 'bundler.inject', exception)
     TestModules.assert_equal(type, result.last)
@@ -28,6 +34,13 @@ module ErrorTypesTest
     anonymous = Module.new
     anonymous.const_set(:Failure, Class.new(StandardError))
     TestModules.assert_equal('unknown', Report.error_type(anonymous.const_get(:Failure).new))
+
+    # A class's own `name` is not called, so one that raises can't escape a rescue handler.
+    raising_name = Class.new(StandardError) { def self.name; raise 'name failed'; end }
+    TestModules.assert_equal('unknown', Report.error_type(raising_name.new))
+    TestModules.assert_equal(nil, Report.class_name(raising_name.new))
+    TestModules.assert_equal('ErrorTypesTest::RaisingName', Report.error_type(RaisingName.new))
+    TestModules.assert_equal('ErrorTypesTest::RaisingName', Report.class_name(RaisingName.new))
 
     wrapper = Injector::Patch::Injector::InjectionError
     check_failure(exception, 'ErrorTypesTest::ApplicationError')

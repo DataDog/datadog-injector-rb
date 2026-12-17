@@ -2,9 +2,13 @@
 module InjectorScope
   extend Imports::Loader
 
-  def self.call: (injection_context context) -> untyped
+  def self.call: (injection_context context, ?bundle_payload? cached_payload) -> injection_result
+  def self.prepare: (context_status context, bundle_payload? cached_payload) -> injection_result
+  def self.activate: (bundle_payload payload, context_status context, ?bool cached) -> [true, nil]
+  def self.cached_bundle: (context_status context, String? descriptor) -> bundle_payload?
   def self.options_for: (untyped spec) -> Hash[String, bool | String]
   def self.failure: (String reason, Exception exception) -> isolated_failure
+  def self.resolution_failure: (String reason, Exception exception) -> bundle_resolution_failure
   def self.original_exception: (Exception exception) -> Exception?
 end
 
@@ -12,6 +16,7 @@ LOG: singleton(Imports::Log)
 CONTEXT: singleton(Imports::Context)
 BUNDLER: singleton(Imports::Bundler)
 REPORT: singleton(Imports::Report)
+MEMFD: singleton(Imports::Memfd)
 
 # The settings subset used by the injector is checked at the call boundary.
 module Bundler

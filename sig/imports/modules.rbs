@@ -6,6 +6,7 @@ module Imports
               | ("log") -> singleton(Log)
               | ("process") -> singleton(Process)
               | ("bundler") -> singleton(Bundler)
+              | ("memfd") -> singleton(Memfd)
               | ("ruby") -> singleton(Ruby)
               | ("runtime") -> singleton(Runtime)
               | ("guard") -> singleton(Guard)
@@ -15,7 +16,7 @@ module Imports
     extend Loader
 
     def self.isolate: () { () -> untyped } -> untyped
-    def self.package: () -> untyped
+    def self.package: () -> ruby_package
     def self.boot: () -> bundle_boot_context
     def self.eval: (?bundle_boot_context boot_status) -> injection_context
 
@@ -36,6 +37,7 @@ module Imports
     def self.text_for: (String?, ?untyped) -> String?
     def self.aborted: (Array[{ name: String, reason: String, ?value: untyped }]) -> result_report
     def self.cached: () -> result_report
+    def self.unbundled: () -> result_report
     def self.errored: (String) -> result_report
     def self.raised: (Exception) -> result_report
     def self.completed: (untyped) -> result_report
@@ -62,8 +64,40 @@ module Imports
   module Bundler
     extend Loader
 
-    def self.status: () -> untyped
-    def self.patch!: () -> void
+    def self.status: () -> bundler_status
+    def self.fingerprint: (context_status, ?String?) -> String
+    def self.evaluation: (context_status) -> String
+    def self.with_resolution_settings: [Value] () { () -> Value } -> Value
+    def self.signature: (untyped builder, untyped definition) -> String
+    def self.activate: (bundle_payload, context_status, ?bool cached) -> void
+    def self.active?: () -> bool
+    def self.session?: () -> bool
+    def self.cached?: () -> bool
+    def self.restoration_pending?: () -> bool
+    def self.overrides?: (untyped settings) -> bool
+    def self.current_settings: (untyped settings) -> void
+    def self.vendored?: () -> bool?
+    def self.deactivate!: () -> void
+    def self.restore_environment!: () -> void
+    def self.prepare_child_environment!: () -> void
+    def self.with_unbundled_environment: [Value] () { () -> Value } -> Value
+    def self.virtual_file: (bundle_file) -> String?
+    def self.definition_inputs: (bundle_file?, bundle_file | Array[bundle_file] | nil) -> Array[String]?
+    def self.protected_file?: (bundle_file?, Array[String]?) -> bool
+  end
+
+  module Memfd
+    extend Loader
+
+    def self.create: (bundle_payload) -> Integer?
+    def self.read: (String?, ?bool adopt) -> bundle_payload?
+    def self.matches?: (bundle_payload?, bundle_file?, bundle_file?, ?String?) -> bool
+    def self.fd: () -> Integer?
+    def self.error: () -> Exception?
+    def self.close!: () -> void
+    def self.file_content: (bundle_file) -> String
+    def self.preserve_exec!: (Array[untyped]) -> Array[untyped]
+    def self.close_exec!: (Array[untyped]) -> Array[untyped]
   end
 
   module Ruby

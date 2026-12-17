@@ -1,7 +1,7 @@
 # Private implementation helpers remain local to the provider target.
 module Imports::Context
   def self.primitive: (untyped) -> untyped
-  def self.fs: (untyped) -> untyped
+  def self.fs: (bundler_status) -> { target: String, writable: bool }
 end
 
 PROCESS: singleton(Imports::Process)

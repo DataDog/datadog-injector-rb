@@ -1,6 +1,7 @@
 target :types do
   signature 'sig/types'
   signature 'sig/imports'
+  library 'pathname'
 end
 
 target :injector do

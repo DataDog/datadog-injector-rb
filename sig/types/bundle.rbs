@@ -11,20 +11,4 @@ type bundle_boot_context = {
   }
 }
 
-type injection_context = {
-  boot: bundle_boot_context,
-  inject: {
-    preload: Hash[Symbol, untyped],
-    ruby: {
-      package: untyped,
-      force: Hash[String, bool],
-      resolution: :local | :remote,
-      selection_required: bool
-    }
-  },
-  ruby: untyped,
-  process: untyped,
-  fs: untyped,
-  runtime: untyped,
-  bundler: untyped
-}
+type injection_context = context_status

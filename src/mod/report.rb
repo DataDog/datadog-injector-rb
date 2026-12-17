@@ -28,12 +28,14 @@ class << self
     when /^fs\./                         then 'incompatible_environment'
     when 'rubygems.version'              then 'incompatible_component'
     when 'bundler.version'               then 'incompatible_component'
-    when 'bundler.unbundled'             then 'unsupported_binary'
+    when 'bundler.unbundled.gemfile'     then 'unsupported_binary'
+    when 'bundler.unbundled.env'         then 'unbundled'
     when 'bundler.active'                then 'incompatible_environment'
     when 'bundler.state'                 then 'incompatible_environment'
     when 'bundler.unlocked'              then 'incompatible_component'
     when 'bundler.vendored'              then 'incompatible_environment'
     when 'bundler.version.simulated'     then 'incompatible_environment'
+    when 'bundler.gemdeps'               then 'incompatible_environment'
 
     # error reasons
     when 'bundler.inject'                then 'incompatible_dependency'
@@ -65,8 +67,10 @@ class << self
       "The Ruby runtime 'bundler' component version in use is out of range (expected:[2.4+,<5.0] actual:#{value})"
     when 'bundler.version.simulated'
       "Bundler is configured to simulate an incompatible version (expected:<5.0 actual:#{value})"
-    when 'bundler.unbundled'
+    when 'bundler.unbundled.gemfile'
       'The Ruby process is not running in a bundle (no Gemfile found)'
+    when 'bundler.unbundled.env'
+      "The Ruby process was deliberately started outside the application's bundle"
     when 'bundler.active'
       'Bundler has already set up or restricted this process'
     when 'bundler.state'
@@ -75,6 +79,8 @@ class << self
       'The Ruby process has no dependency lock (no Gemfile.lock found)'
     when 'bundler.vendored'
       'Bundler is configured to ignore gems out of the vendored path'
+    when 'bundler.gemdeps'
+      'Bundler and RubyGems select different dependency files'
     when 'fs.readonly'
       'The Gemfile directory is read-only'
 
@@ -97,6 +103,11 @@ class << self
 
   def cached
     { :result => 'success', :result_reason => 'Successfully reused previous datadog injection', :result_class => 'success_cached' }
+  end
+
+  def unbundled
+    reason = 'bundler.unbundled.env'
+    { :result => 'abort', :result_reason => text_for(reason), :result_class => class_of(reason) }
   end
 
   def errored(err)

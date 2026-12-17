@@ -23,6 +23,7 @@ module Bundler
     def path; Path.new(nil, true); end
     def temporary(options); yield; end
     def read_file(path); File.read(path); end
+    def reset_paths!; end
   end
 
   class LockfileParser
@@ -62,8 +63,9 @@ module Bundler
       []
     end
 
-    def lock
+    def to_lock
       raise Errno::ENOSPC if Bundler.failure == :lock
+      ''
     end
   end
 
@@ -72,12 +74,12 @@ module Bundler
 
     def initialize(deps)
       @deps = deps
-      @options = {}
+      @options = { :conservative_versioning => true }
     end
 
-    def build_gem_lines(conservative); ''; end
-    def append_to(path, lines)
-      raise Errno::EROFS if Bundler.failure == :append
+    def build_gem_lines(conservative)
+      raise Errno::EROFS if Bundler.failure == :gemfile && conservative
+      ''
     end
   end
 end
@@ -105,26 +107,31 @@ module InjectionFailuresTest
         :fs => { :target => path },
       }
 
+      # Building an empty addition would still add separator bytes.
+      Bundler.failure = :gemfile
+      original = "# no missing dependencies\n"
+      empty = Bundler::Injector.new([])
+      empty.singleton_class.prepend(Injector::Patch::Injector)
+      empty.instance_variable_set(:@original_gemfile_content, original)
+      TestModules.assert_equal([], empty.inject(Pathname.new(context[:bundler][:gemfile]), Pathname.new(context[:bundler][:lockfile])))
+      TestModules.assert_equal(original, empty.instance_variable_get(:@captured_gemfile_content))
+
       [
         [:original, 'bundler.inject.resolve', 'Bundler::SolveFailure'],
         [:injected, 'bundler.inject.resolve', 'Bundler::GemNotFound'],
         [:unexpected, 'bundler.inject.resolve', 'NoMethodError'],
         [:eval, 'bundler.inject.gemfile.eval', 'Errno::EACCES'],
-        [:append, 'bundler.inject.gemfile.write', 'Errno::EROFS'],
+        [:gemfile, 'bundler.inject.gemfile.write', 'Errno::EROFS'],
         [:lock, 'bundler.inject.lockfile.write', 'Errno::ENOSPC'],
       ].each do |failure, reason, type|
         Bundler.failure = failure
         TestModules.assert_equal([nil, reason, type], Injector.call(context))
       end
 
-      context[:fs][:target] = File.join(path, 'missing-directory')
-      TestModules.assert_equal([nil, 'fs.write', 'Errno::ENOENT'], Injector.call(context))
+      context[:bundler][:gemfile] = File.join(path, 'missing-Gemfile')
+      TestModules.assert_equal([nil, 'fs.read', 'Errno::ENOENT'], Injector.call(context))
 
-      # A writable application directory does not make an existing output writable.
-      context[:fs][:target] = path
-      generated = File.join(path, 'datadog.gemfile')
-      File.unlink(generated)
-      Dir.mkdir(generated)
+      context[:bundler][:gemfile] = path
       parent = Process.pid
       marker = File.join(path, 'child-at-exit')
       at_exit do
@@ -133,8 +140,8 @@ module InjectionFailuresTest
       descriptors = Dir['/proc/self/fd/*'].length if File.directory?('/proc/self/fd')
 
       3.times do
-        TestModules.assert_equal([nil, 'fs.write', 'Errno::EISDIR'], Injector.call(context))
-        TestModules.assert_equal('false', ENV['DD_INTERNAL_RUBY_INJECTOR'])
+        TestModules.assert_equal([nil, 'fs.read', 'IOError'], Injector.call(context))
+        TestModules.assert_equal(previous, ENV['DD_INTERNAL_RUBY_INJECTOR'])
         TestModules.assert_equal(false, File.exist?(marker))
         TestModules.assert_equal(descriptors, Dir['/proc/self/fd/*'].length) if descriptors
         begin
@@ -145,7 +152,7 @@ module InjectionFailuresTest
         end
       end
     end
-    puts 'Injection failures: reasons preserved; copy failures reap children without fd leaks or at_exit'
+    puts 'Injection failures: reasons preserved; read failures reap children without fd leaks or at_exit'
   ensure
     previous ? ENV['DD_INTERNAL_RUBY_INJECTOR'] = previous : ENV.delete('DD_INTERNAL_RUBY_INJECTOR')
   end

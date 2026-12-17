@@ -1,7 +1,7 @@
 # ruby-version-min: 1.8.7
 
 class << self
-  def call(status)
+  def entry(status)
     result = []
 
     if status[:inject][:ruby][:selection_required]
@@ -38,6 +38,27 @@ class << self
       result << { :name => 'runtime.fork', :reason => 'runtime.forkless' }
     end
 
+    result
+  end
+
+  def intent(observation)
+    case observation
+    when :unrequested
+      [{ :name => 'bundler.requested', :reason => 'bundler.unrequested' }]
+    when :inline
+      [{ :name => 'bundler.inline', :reason => 'bundler.inline' }]
+    when :unsupported
+      [{ :name => 'runtime.observer', :reason => 'runtime.observer' }]
+    when :interrupted
+      [{ :name => 'bundler.preparation', :reason => 'bundler.state' }]
+    else
+      []
+    end
+  end
+
+  def call(status)
+    result = entry(status)
+
     if !status[:inject][:ruby][:force]['rubygems.version'] && lower(status[:bundler][:rubygems], 3, 4, 0)
       result << { :name => 'rubygems.version', :reason => 'rubygems.version', :value => status[:bundler][:rubygems] }
     end
@@ -59,15 +80,15 @@ class << self
     end
 
     if !status[:inject][:ruby][:force]['bundler.bundled'] && !status[:bundler][:bundled]
-      result << { :name => 'bundler.bundled', :reason => 'bundler.unbundled' }
+      result << { :name => 'bundler.bundled', :reason => 'bundler.unbundled.gemfile' }
     end
 
     if !status[:inject][:ruby][:force]['bundler.locked'] && !status[:bundler][:locked]
       result << { :name => 'bundler.locked', :reason => 'bundler.unlocked' }
     end
 
-    if !status[:inject][:ruby][:force]['fs.writable'] && !status[:fs][:writable]
-      result << { :name => 'fs.writable', :reason => 'fs.readonly' }
+    if status[:inject][:ruby][:selection_required] && status[:bundler][:gemdeps] && status[:bundler][:gemdeps] != status[:bundler][:gemfile].to_s
+      result << { :name => 'bundler.gemdeps', :reason => 'bundler.gemdeps' }
     end
 
     result unless result.empty?

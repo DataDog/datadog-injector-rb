@@ -1,17 +1,10 @@
-# ruby-version-min: 2.6
+# ruby-version-min: 1.8.7
 
-if RUBY_VERSION.to_f < 2.6 || !Process.respond_to?(:fork)
-  puts 'Binary resolution checks require Ruby 2.6+ with fork'
-  exit
-end
-
-require 'tmpdir'
-require_relative '../bin/test'
+require File.expand_path('../support/native_resolutions', File.dirname(__FILE__))
 
 native = "    nokogiri (1.19.7-x86_64-linux-gnu)\n"
 other = "    nokogiri (1.19.7-arm64-darwin)\n"
 fallback = "    nokogiri (1.19.7)\n"
-check = EXAMPLES.fetch('gem nokogiri should have binary resolutions')
 
 [
   ['native variants retained', native + other, native + other, true],
@@ -21,11 +14,6 @@ check = EXAMPLES.fetch('gem nokogiri should have binary resolutions')
   ['no native input', fallback, fallback, false],
   ['empty resolution', '', '', false],
 ].each do |name, app, injected, expected|
-  Dir.mktmpdir('binary-resolutions-') do |directory|
-    File.write(File.join(directory, 'Gemfile.lock'), app)
-    File.write(File.join(directory, 'datadog.gemfile.lock'), injected)
-    context = Context.new(:telemetry => [], :path => directory)
-    raise name unless check.call(context) == expected
-    puts "PASS #{name}"
-  end
+  raise name unless NativeResolutions.preserved?('nokogiri', app, injected) == expected
+  puts "PASS #{name}"
 end

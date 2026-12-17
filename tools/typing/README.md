@@ -10,6 +10,16 @@ extracting methods, or maintaining a copied implementation:
 - `src/mod/report.rb`: exception-type selection and result metadata, using
   the same import contracts as the injector.
 
+The read-only bundle extension also declares context records, virtual payloads,
+the eleven-field resolver envelope, and the session/cache adapter APIs.
+Bundler's provider implementation remains an explicit trusted boundary.
+
+Explicitly unbundled children report `abort` with the specific `unbundled`
+result class. This conforms to the unchanged `result_report` contract:
+`abort | error | success`. Both plain strict checking and the normal regression
+entry point check the production source without a held diagnostic, alternate
+return record, or suppression.
+
 ## Run
 
 From the repository root, install the development-only tools:
@@ -111,9 +121,12 @@ method calls still have dynamic return types in the library signatures.
 The `boundaries.rbs` files intentionally leave the following dynamic parts
 unchecked:
 
-- Bundler dependency/resolution/checksum objects and version-specific APIs,
+- Bundler dependency/specification/checksum objects, version-specific APIs,
+  and captured resolver fields read through reflection,
   except the selected settings path and temporary overrides described below.
-- The nested runtime/Bundler objects and the generic Marshal result protocol.
+- Version-dependent Bundler settings values and the generic Marshal result
+  protocol. Context and payload record shapes are declared, and the owned
+  resolver tuples are checked before that transport boundary.
 - The runtime loader and the implementations of the log, process, Bundler,
   Ruby, and runtime helper modules. Their imported APIs are declared once,
   but their bodies are not checked by this pilot.
@@ -167,9 +180,14 @@ These declarations check the injector's calls, not Bundler's implementations.
 `src/mod/bundler.rb` has no Steep target: its settings patches, child-environment
 hook, launcher detection, selected-root loader, and specification registration
 remain runtime-tested provider behaviour. The private `require!` call through
-`send` is also dynamic, not a statically verified provider call. The full
-Bundler status and nested runtime/context leaves remain unchecked; the shared
-boot record and selection-required flag are separate typed facts.
+`send` is also dynamic, not a statically verified provider call. Context and
+payload record shapes, the shared boot record, and selection-required flag
+are declared; the version-dependent provider values remain trusted.
+
+The fresh resolver keeps path construction in checked `src/mod/injector.rb`,
+where both path controls mutate real call sites. The cache-validation
+counterpart, `with_resolution_settings` in `src/mod/bundler.rb`, remains an
+unchecked provider implementation; those controls do not prove its body.
 
 ## Negative controls
 
@@ -211,6 +229,12 @@ and introduces one defect at a time:
     `Ruby::NoMethod`.
 21. Pass boot facts instead of the full guard context; require
     `Ruby::ArgumentTypeMismatch`.
+22. Pass an integer instead of a descriptor string to the cache API; require
+    `Ruby::ArgumentTypeMismatch`.
+23. Put a string in the resolution cache-marker slot; require
+    `Ruby::MethodBodyTypeMismatch`.
+24. Put an integer in the virtual evaluation field; require
+    `Ruby::FalseAssertion`.
 
 For ordinary source defects, the runner requires exactly the expected source
 diagnostics and failure exit status. A control may expect several diagnostics;

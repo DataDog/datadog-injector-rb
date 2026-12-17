@@ -56,6 +56,45 @@ ruby your_application.rb
 bundle exec ruby your_application.rb
 ```
 
+## Bundler intent
+
+Plain Ruby does not prepare a bundle, even in an application directory or with
+inherited injector strings. Preparation waits for `Bundler.setup` or
+`Bundler::CLI.start`. Module identity discovers Bundler without loading it;
+targeted method-call traces leave its method tables and alias wrappers intact.
+Unsupported tracing is an aggregated guard, not an application exception.
+
+`bundler/inline` is not supported. Its `gemfile` builds a definition from a
+Ruby block and sets it up through a runtime without a root, never calling
+`Bundler.setup`. When that setup is the first Bundler request observed in the
+process, it concludes `library_entrypoint.abort` with `reason:bundler.inline`
+and result class `unsupported_binary`, as for `bundler.unrequested`, before
+Bundler exports the inline bundle to children. Telemetry consumers previously
+saw these processes as `bundler.unrequested`. This refusal does not probe the
+working directory's Gemfile, which is unrelated to the inline graph, or start
+a virtual session for it. An ordinary request observed earlier keeps the
+ordinary route and its single conclusion. That includes `Bundler.setup` called
+inside the inline block: Bundler then sets up the working directory's Gemfile
+itself, and the injector may prepare a virtual bundle for it like any other
+setup request.
+
+Main owns one start and one conclusion per process for observed requests or
+normal exit. Unrequested forks do not inherit a conclusion; a child requesting
+setup owns its own lifecycle. A fork during another thread's preparation refuses
+partial adoption. `exec`, `exit!`, signals, and abnormal termination can bypass
+normal-exit reporting; no global process hooks are installed.
+
+Inherited false flags and source metadata do not prove that a cached bundle is
+safe to adopt. A deferred request attempts selection and uses the common live
+defence. Already-restricted processes refuse replacement without undoing their
+existing activation.
+
+This CI-only trial uses the read-only virtual backend for deferred preparation.
+Each eligible process activates an in-memory bundle, with an optional memfd
+handoff to children. Application Gemfile inputs remain on disk unchanged;
+there are no private copies, generated-file writes, or rename publication.
+The standalone disk backend's staging path is superseded in this trial.
+
 ## Bundle selection
 
 Boot context is captured before probing Bundler. It records loaded Bundler
@@ -66,6 +105,10 @@ at entry and pass it to `Context.eval(boot)` without recapturing those facts.
 These facts preserve evidence, not permission to restore: establish eligibility
 before changing parent `ENV`, `Gem.path`, or caches, using isolated probing if
 needed.
+`Context.entry(boot)` gathers only actual boot, injector, Ruby, and runtime
+facts. `Context.eval(boot)` adds the real isolated Bundler probe, process facts,
+and filesystem facts. Eager callers keep the same `Guard.call(context)` API;
+the deferred lifecycle can check entry facts without inventing probe results.
 
 Preparing a new bundle is refused when Bundler has already restricted
 RubyGems. A cleared `@setup` marker does not establish safety: grouped setup
@@ -78,13 +121,37 @@ does not turn the legacy no-op route into an error.
 
 The `selection_required` context field describes whether the existing main
 route will attempt preparation. It does not authorise replacement or prove
-reuse. The mutation boundary checks live state independently. Once the
-generated on-disk Gemfile is selected, stale Bundler path and definition caches
-are invalidated before setup proceeds.
+reuse. The mutation boundary checks live state independently. Cached payloads
+also require selection eligibility before environment restoration, cache
+inspection, or cleanup. Status probing that needs the original environment
+restores it only in an isolated process.
+
+After eligibility, the virtual hand-off refreshes the gem environment and
+invalidates stale Bundler path and definition caches before capturing settings
+or publishing virtual inputs. No internal public reset follows publication.
 
 These checks depend on Bundler's private state and are qualified by the real
 Bundler tests in `test/unit/bundle_selection.rb`, not by a complete history
 of calls made before the injector loaded.
+
+### Explicitly unbundled children
+
+Children launched with Bundler's unbundled environment do not inherit or
+restart SSI injection. This preserves their requested isolation from the
+parent's virtual bundle.
+
+They report `library_entrypoint.abort` with `reason:bundler.unbundled.env`,
+result `abort`, and result class `unbundled`, before probing or restoring a
+bundle. This is distinct from `bundler.unbundled.gemfile`, meaning no Gemfile
+was found. The missing-lockfile reason remains `bundler.unlocked`.
+
+Puma's `prune_bundler` worker launch passes through this environment, so SSI
+does not instrument those workers, even when Puma selects an application bundle
+again afterwards. Supporting that launch mode would require a separate policy.
+
+Before release, consumers filtering the exact legacy
+`reason:bundler.unbundled` must be updated for the refined reasons. This trial
+uses those refined reasons alongside the unchanged `bundler.unrequested`.
 
 ## Project Structure
 

@@ -106,8 +106,9 @@ module BundleSelectionTest
     context[:fs][:writable] = false
     reasons = Array(Guard.call(context)).map { |guard| guard[:reason] }
     assert('state refusal shadowed another guard') do
-      [reason, 'runtime.version', 'bundler.unlocked', 'fs.readonly'].all? { |item| reasons.include?(item) }
+      [reason, 'runtime.version', 'bundler.unlocked'].all? { |item| reasons.include?(item) }
     end
+    assert('virtual selection retained the filesystem-writability guard') { !reasons.include?('fs.readonly') }
   end
 
   def self.select(directory, load_runtime, grouped = false)
@@ -131,7 +132,8 @@ module BundleSelectionTest
       %w[Gemfile Gemfile.lock].map { |name| File.binread(name) } == originals
     end
     assert('original definition remained cached') { !Bundler.definition.equal?(old) }
-    assert('original Gemfile remained selected') { Bundler.default_gemfile.to_s == File.join(directory, 'datadog.gemfile') }
+    assert('virtual preparation changed the logical Gemfile') { Bundler.default_gemfile.to_s == File.join(directory, 'Gemfile') }
+    assert('virtual preparation wrote generated files') { Dir['datadog.gemfile*'].empty? }
     assert('new dependency absent from the selected definition') do
       Bundler.definition.dependencies.any? { |dependency| dependency.name == 'selection_extra' }
     end
@@ -141,6 +143,86 @@ module BundleSelectionTest
     selected = Bundler.definition
     Bundler.setup
     assert('repeated setup changed selection') { Bundler.definition.equal?(selected) }
+  end
+
+  def self.main_refusal(directory, cached, reason)
+    memfd = TestModules.import('memfd')
+    payload = {
+      :gemfile_path => ENV.fetch('BUNDLE_GEMFILE'),
+      :lockfile_path => ENV.fetch('BUNDLE_GEMFILE') + '.lock',
+      :gemfile_content => File.binread('Gemfile'),
+      :lockfile_content => File.binread('Gemfile.lock'),
+      :original_gemfile_content => File.binread('Gemfile'),
+      :original_lockfile_content => File.binread('Gemfile.lock'),
+      :context => '',
+      :evaluation => '',
+    }
+    fd = memfd.create(payload) if cached == true
+    assert('could not prepare cached refusal fixture') { fd } if cached == true
+    ENV['DD_INTERNAL_RUBY_INJECTOR'] = cached ? 'false' : 'true'
+    if cached
+      ENV['DD_INTERNAL_RUBY_INJECTOR_BUNDLE'] = 'true'
+      ENV['DD_INTERNAL_RUBY_INJECTOR_MEMFD'] = fd ? fd.to_s : 'invalid'
+      ENV['DD_INTERNAL_RUBY_INJECTOR_PATCH'] = 'unverified inherited state'
+    end
+
+    # A premature restoration would visibly redirect the parent's gem paths.
+    ENV['GEM_HOME'] ||= Gem.dir
+    ENV['GEM_PATH'] ||= Gem.path.join(File::PATH_SEPARATOR)
+    ENV['DD_INTERNAL_RUBY_INJECTOR_ORIGINAL_ENABLED'] = 'vprior'
+    ENV['DD_INTERNAL_RUBY_INJECTOR_ORIGINAL_GEM_HOME'] = 'v' + File.join(directory, 'must-not-restore')
+    ENV['DD_INTERNAL_RUBY_INJECTOR_APPLIED_GEM_HOME'] = ENV['GEM_HOME']
+    ENV['DD_INTERNAL_RUBY_INJECTOR_ORIGINAL_GEM_PATH'] = 'v' + File.join(directory, 'must-not-restore')
+    ENV['DD_INTERNAL_RUBY_INJECTOR_APPLIED_GEM_PATH'] = ENV['GEM_PATH']
+    read = memfd.method(:read)
+    close = memfd.method(:close!)
+    adapter = Injector::BUNDLER
+    restore = adapter.method(:restore_environment!)
+    reads = 0
+    closes = 0
+    restorations = 0
+    memfd.define_singleton_method(:read) do |*args|
+      reads += 1
+      read.call(*args)
+    end
+    memfd.define_singleton_method(:close!) do
+      closes += 1
+      close.call
+    end
+    adapter.define_singleton_method(:restore_environment!) do
+      restorations += 1
+      restore.call
+    end
+    events = []
+    TestModules.import('telemetry').define_singleton_method(:emit) { |points, *options| events << [points, options.first] }
+    before = state(directory)
+    boot = Context.boot
+    main = TestModules.import('main')
+    main.call(boot, :requested)
+    assert('main refusal changed parent environment, paths, specifications, or inputs') { state(directory) == before }
+    assert('main refusal inspected or adopted the optional cache') { reads == 0 }
+    assert('main refusal restored the parent environment before eligibility') { restorations == 0 }
+    assert('main refusal cleaned up the optional cache before eligibility') { closes == 0 }
+    assert('main refusal closed the inherited cache') { IO.new(fd, 'rb', :autoclose => false).stat.file? } if fd
+    assert('main did not retain the shared guard refusal') do
+      events.size == 2 && events.last[0].first[:name] == 'library_entrypoint.abort' &&
+        events.last[0].first[:tags].include?('reason:' + reason)
+    end
+
+    context = Context.eval
+    context[:inject][:ruby][:selection_required] = false
+    error = begin
+      Injector.call(context, payload)
+      nil
+    rescue RuntimeError => exception
+      exception
+    end
+    assert('cached payload bypassed the unconditional live defence') { error && error.message.include?('cannot be replaced') }
+    assert('direct refusal restored or discarded parent state') do
+      state(directory) == before && reads == 0 && closes == 0 && restorations == 0
+    end
+  ensure
+    memfd.close! if fd
   end
 
   def self.run
@@ -183,11 +265,8 @@ module BundleSelectionTest
           end
           context = Context.eval
           assert('preparation failed without full parent Bundler') { Injector.call(context) == [true, nil] }
-          if mode == :autoload
-            assert('handoff triggered parent autoload') { Object.autoload?(:Bundler) == 'bundler' }
-          else
-            assert('handoff loaded full parent Bundler') { !Bundler.respond_to?(:reset_paths!) }
-          end
+          assert('virtual handoff did not install its parent Bundler adapter') { Bundler.respond_to?(:reset_paths!) }
+          assert('virtual handoff activated the new dependency before setup') { !Gem.loaded_specs.key?('selection_extra') }
           require 'bundler/setup'
           require 'selection_extra'
           assert('later setup did not use the selected bundle') { Gem.loaded_specs.key?('selection_extra') }
@@ -213,8 +292,9 @@ module BundleSelectionTest
           unless inside
             inside = true
             begin
-              observed << ENV['BUNDLE_GEMFILE']
-              Bundler.definition
+              definition = Bundler.definition
+              extra = definition.dependencies.any? { |dependency| dependency.name == 'selection_extra' }
+              observed << [ENV['BUNDLE_GEMFILE'], Injector::BUNDLER.session?, extra]
             ensure
               inside = false
             end
@@ -222,11 +302,63 @@ module BundleSelectionTest
         end
         select(dir, false)
         assert('refresh did not exercise an old-selection lookup') do
-          observed.include?(File.join(dir, 'Gemfile'))
+          observed.include?([File.join(dir, 'Gemfile'), false, false])
         end
+      end,
+      'inherited virtual bundles preserve their original inputs' => proc do |dir|
+        files = lambda { %w[Gemfile Gemfile.lock].map { |name| [File.binread(name), File.stat(name).ino] } }
+        originals = files.call
+        assert('bundle preparation did not succeed') { Injector.call(Context.eval) == [true, nil] }
+        assert('virtual preparation changed the original inputs') { files.call == originals }
+        pid = fork do
+          # A child establishes its own virtual session from the same inputs.
+          assert('inherited selection did not succeed') { Injector.call(Context.eval) == [true, nil] }
+          assert('inherited selection changed the original inputs') { files.call == originals }
+          assert('inherited selection wrote generated files') { Dir['datadog.gemfile*'].empty? }
+        end
+        Process.wait(pid)
+        assert('inherited selection failed') { $?.success? }
+
+        ENV['BUNDLE_GEMFILE'] = File.join(dir, 'Gemfile')
+        assert('application selection did not succeed') { Injector.call(Context.eval) == [true, nil] }
+        assert('application selection changed the original inputs') { files.call == originals }
+        assert('application selection wrote generated files') { Dir['datadog.gemfile*'].empty? }
       end,
       'default setup' => proc { |dir| Bundler.setup; refuse(dir, 'bundler.active') },
       'grouped setup' => proc { |dir| Bundler.setup(:default); refuse(dir, 'bundler.active') },
+      'fresh main refusal precedes inherited environment restoration' => proc do |dir|
+        Bundler.setup
+        main_refusal(dir, false, 'bundler.active')
+      end,
+      'cached main refusal precedes adoption and environment restoration' => proc do |dir|
+        Bundler.setup(:default)
+        main_refusal(dir, true, 'bundler.active')
+      end,
+      'invalid cache metadata is untouched on unsafe refusal' => proc do |dir|
+        Bundler.setup
+        main_refusal(dir, :invalid, 'bundler.active')
+      end,
+      'unknown state refuses cached selection before cleanup' => proc do |dir|
+        Bundler.instance_variable_set(:@rubygems, Object.new)
+        main_refusal(dir, true, 'bundler.state')
+      end,
+      'main refusal preserves an already active virtual backend' => proc do |dir|
+        select(dir, false)
+        main_refusal(dir, true, 'bundler.active')
+        assert('main refusal deactivated the existing virtual backend') { Injector::BUNDLER.active? }
+      end,
+      'forkless fresh refusal never restores the parent inline' => proc do |dir|
+        Bundler.setup
+        supported = Process.method(:respond_to?)
+        Process.define_singleton_method(:respond_to?) { |name, *args| name == :fork ? false : supported.call(name, *args) }
+        main_refusal(dir, false, 'bundler.active')
+      end,
+      'forkless cached refusal never restores the parent inline' => proc do |dir|
+        Bundler.setup(:default)
+        supported = Process.method(:respond_to?)
+        Process.define_singleton_method(:respond_to?) { |name, *args| name == :fork ? false : supported.call(name, *args) }
+        main_refusal(dir, true, 'bundler.active')
+      end,
       'default setup then reset_paths!' => proc { |dir| Bundler.setup; Bundler.reset_paths!; refuse(dir, 'bundler.active') },
       'grouped setup then reset_paths!' => proc { |dir| Bundler.setup(:default); Bundler.reset_paths!; refuse(dir, 'bundler.active') },
       'default setup then reset!' => proc { |dir| Bundler.setup; Bundler.reset!; refuse(dir, 'bundler.state') },
@@ -303,7 +435,7 @@ module BundleSelectionTest
         ENV['DD_INTERNAL_RUBY_INJECTOR_PATCH'] = 'not proof of a reusable bundle'
         refuse(dir, 'bundler.active')
       end,
-      'legacy no-op does not select and direct calls remain protected' => proc do |dir|
+      'suppression context cannot authorise a deferred selection' => proc do |dir|
         Bundler.setup(:default)
         ENV['DD_INTERNAL_RUBY_INJECTOR'] = 'false'
         ENV.delete('DD_INTERNAL_RUBY_INJECTOR_PATCH')
@@ -313,17 +445,19 @@ module BundleSelectionTest
         events = []
         telemetry = TestModules.import('telemetry')
         telemetry.define_singleton_method(:emit) { |points, *options| events << [points, options.first] }
-        Context.define_singleton_method(:eval) { context }
-        # Main must use the same captured route as the guard, even if ENV
-        # changes between observing that route and executing it.
+        Context.define_singleton_method(:eval) { |*args| context }
+        # The common no-op contract remains intact, but an observed request
+        # attempts selection rather than treating suppression as adoption.
         ENV['DD_INTERNAL_RUBY_INJECTOR'] = 'true'
         before = state(dir)
-        TestModules.import('main')
-        assert('no-op mutated the application') { state(dir) == before }
-        assert('no-op changed its existing conclusion') do
+        main = TestModules.import('main')
+        main.call(context[:boot], :requested)
+        assert('refused deferred selection mutated the application') { state(dir) == before }
+        assert('false marker authorised an active deferred selection') do
           events.size == 2 &&
             events.first[0].first[:name] == 'library_entrypoint.start' &&
-            events.last[0].first == { :name => 'library_entrypoint.complete', :tags => ['reason:internal.skip'] }
+            events.last[0].first[:name] == 'library_entrypoint.abort' &&
+            events.last[0].first[:tags].include?('reason:bundler.active')
         end
         error = begin
           Injector.call(context)
@@ -346,7 +480,7 @@ module BundleSelectionTest
         assert('inspection changed state') { state(dir) == before }
         refuse(dir, 'bundler.state')
       end,
-      'unknown state does not change the legacy no-op route' => proc do |dir|
+      'unknown state is not adopted after suppression' => proc do |dir|
         ENV['DD_INTERNAL_RUBY_INJECTOR'] = 'false'
         ENV['DD_INTERNAL_RUBY_INJECTOR_PATCH'] = 'raw patch value'
         Bundler.instance_variable_set(:@rubygems, Object.new)
@@ -355,13 +489,17 @@ module BundleSelectionTest
         telemetry.define_singleton_method(:emit) { |points, *options| events << [points, options.first] }
         adapter = TestModules.import('bundler')
         patched = false
-        adapter.define_singleton_method(:patch!) { patched = true }
+        adapter.define_singleton_method(:activate) { |*_| patched = true }
+        context = Context.eval
+        assert('common no-op guard contract changed') { Guard.call(context).nil? }
         before = state(dir)
-        TestModules.import('main')
-        assert('unknown state blocked existing re-entry patches') { patched }
-        assert('unknown no-op mutated application state') { state(dir) == before }
-        assert('unknown no-op changed its existing conclusion') do
-          events.size == 2 && events.last[0].first[:name] == 'library_entrypoint.complete'
+        main = TestModules.import('main')
+        main.call(context[:boot], :requested)
+        assert('unknown state authorised re-entry patches') { !patched }
+        assert('refusal mutated application state') { state(dir) == before }
+        assert('unknown state authorised a deferred selection') do
+          events.size == 2 && events.last[0].first[:name] == 'library_entrypoint.abort' &&
+            events.last[0].first[:tags].include?('reason:bundler.state')
         end
       end,
       'boot snapshot remains raw across status probing' => proc do |dir|

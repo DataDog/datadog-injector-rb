@@ -274,8 +274,10 @@ class << self
       # Select Bundler before replacing discovery paths: its installed version
       # need not be RubyGems' default, nor live in the app or injector bundle.
       BUNDLER.send(:require!)
-      bundler_gem_home = Gem.loaded_specs.fetch('bundler').base_dir
-      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{context[:bundler][:bundle_path]}:#{bundler_gem_home}:#{ENV['GEM_PATH']}" }
+      # Bundler loaded from a copy without an installed spec adds no gem home.
+      bundler_spec = Gem.loaded_specs['bundler']
+      bundler_gem_home = bundler_spec && bundler_spec.base_dir
+      Gem.paths = { 'GEM_PATH' => [package_gem_home, context[:bundler][:bundle_path], bundler_gem_home, ENV['GEM_PATH']].compact.join(':') }
 
       # pinpoint app gemfile and lockfile
       app_gemfile  = context[:bundler][:gemfile]
@@ -384,7 +386,8 @@ class << self
     if mode == :deployment || mode == :vendored
       # Keep the same Bundler discoverable to RubyGems' executable wrapper.
       BUNDLER.send(:require!)
-      bundler_gem_home = Gem.loaded_specs.fetch('bundler').base_dir
+      bundler_spec = Gem.loaded_specs['bundler']
+      bundler_gem_home = bundler_spec && bundler_spec.base_dir
       app_bundle_path = context[:bundler][:bundle_path]
 
       ENV['DD_INTERNAL_RUBY_INJECTOR_PATCH'] = "mode=#{mode},path=#{package_gem_home}:#{app_bundle_path}"
@@ -395,7 +398,7 @@ class << self
       # PathSupport#split_gem_path splits GEM_PATH, appends GEM_HOME, and
       # deduplicates. Note: Gem.paths= does NOT modify ENV — it only sets
       # the in-memory @paths and updates Gem::Specification.dirs.
-      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{app_bundle_path}:#{bundler_gem_home}" }
+      Gem.paths = { 'GEM_PATH' => [package_gem_home, app_bundle_path, bundler_gem_home].compact.join(':') }
 
       # Persist the fully resolved Gem.path to ENV for child processes.
       # Gem.path may include additional entries beyond what we explicitly set

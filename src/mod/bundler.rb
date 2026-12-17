@@ -58,8 +58,10 @@ class << self
     import('context').isolate do
       package_home = context[:inject][:ruby][:package][:gem_home]
       require!
-      bundler_home = Gem.loaded_specs.fetch('bundler').base_dir
-      Gem.paths = { 'GEM_PATH' => "#{package_home}:#{context[:bundler][:bundle_path]}:#{bundler_home}:#{ENV['GEM_PATH']}" }
+      # Bundler loaded from a copy without an installed spec adds no gem home.
+      bundler_spec = Gem.loaded_specs['bundler']
+      bundler_home = bundler_spec && bundler_spec.base_dir
+      Gem.paths = { 'GEM_PATH' => [package_home, context[:bundler][:bundle_path], bundler_home, ENV['GEM_PATH']].compact.join(':') }
       with_resolution_settings do
         builder = Bundler::Dsl.new
         builder.eval_gemfile(context[:bundler][:gemfile])
@@ -105,7 +107,8 @@ class << self
       paths = [package_home]
       paths << bundled[:bundle_path] if @vendored
       # Executable wrappers rediscover Bundler even after its code is loaded.
-      paths << Gem.loaded_specs.fetch('bundler').base_dir
+      bundler_spec = Gem.loaded_specs['bundler']
+      paths << bundler_spec.base_dir if bundler_spec
       paths = (paths + bundled[:gem_path]).compact.uniq
       set_environment('GEM_PATH', paths.join(File::PATH_SEPARATOR))
       set_environment('GEM_HOME', bundled[:bundle_path]) if @vendored

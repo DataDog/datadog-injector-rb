@@ -578,12 +578,28 @@ SUITE = [
         ],
       },
     },
+    # Eager preparation used to complete here for the fixture's own Gemfile.
+    # Deferred, such a completion would describe a bundle inline never uses.
     { fixture: 'hot', inject: true, injector: 'datadog', launch: 'inline', packaged: true } => {
       [
         { engine: 'ruby', version: '3.4' },
+        { engine: 'ruby', version: '3.4', env: 'DD_TEST_INLINE=sequential' },
       ] => [
-        'telemetry should include complete',
+        'injection should abort',
+        'abort reason should include bundler.inline',
+        'telemetry should conclude once',
         'inline definition should remain separate',
+        'telemetry should not include error',
+        'reported result type should be abort',
+      ],
+      # The block's own `Bundler.setup` is an ordinary request for the fixture's
+      # Gemfile, observed before inline reaches its runtime.
+      { engine: 'ruby', version: '3.4', env: 'DD_TEST_INLINE=nested-setup' } => [
+        'telemetry should include complete',
+        'telemetry should conclude once',
+        'setup inside inline should keep the ordinary route',
+        'generated bundle files should not exist',
+        'telemetry should not include error',
         'reported result type should be success',
       ],
     },
@@ -1049,6 +1065,14 @@ example 'abort reason should include bundler.unrequested' do |context|
   context.telemetry.any? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.abort' && p['tags'].include?('reason:bundler.unrequested') } }
 end
 
+example 'abort reason should include bundler.inline' do |context|
+  context.telemetry.any? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.abort' && p['tags'].include?('reason:bundler.inline') } }
+end
+
+example 'telemetry should conclude once' do |context|
+  context.telemetry.count { |e| e['metadata'].key?('result') } == 1
+end
+
 example 'abort reason should include bundler.unlocked' do |context|
   context.telemetry.any? { |e| e['points'].any? { |p| p['name'] == 'library_entrypoint.abort' && p['tags'].include?('reason:bundler.unlocked') } }
 end
@@ -1340,8 +1364,16 @@ example 'child should load datadog' do |context|
     context.stdout.scan('injector-probe:instrumentation_required=true').size == 2
 end
 
+# The fixture's own Gemfile is unrelated to the inline graph: refusal neither
+# adds Datadog to the inline graph nor leaves a virtual session for children.
 example 'inline definition should remain separate' do |context|
-  context.stdout.include?('injector-probe:inline_datadog=false')
+  context.stdout.include?('injector-probe:inline_datadog=false') &&
+    context.stdout.include?('injector-probe:inline_session=false')
+end
+
+example 'setup inside inline should keep the ordinary route' do |context|
+  context.stdout.include?('injector-probe:inline_datadog=true') &&
+    context.telemetry.none? { |e| e['points'].any? { |p| (p['tags'] || []).include?('reason:bundler.inline') } }
 end
 
 example 'configuration credentials should not appear in logs' do |context|
@@ -1829,7 +1861,7 @@ def main(argv, fixtures: nil)
                               readonly: !!group[:inject],
                               title: 'run RubyGems gemdeps setup'
                         elsif group[:launch] == 'inline'
-                          run env, *['ruby', '-e', 'require "bundler/inline"; gemfile { source "https://rubygems.org"; gem "rack" }; puts "injector-probe:inline_datadog=#{Gem.loaded_specs.key?("datadog")}"'],
+                          run env, 'ruby', "#{INJECTION_DIR}/test/bin/inline_probe.rb",
                               engine: group[:engine], version: group[:version],
                               network: network,
                               readonly: !!group[:inject],

@@ -67,6 +67,7 @@ module Imports
 
     def self.status: () -> untyped
     def self.patch!: () -> void
+    def self.patch_environment!: () -> void
   end
 
   module Ruby

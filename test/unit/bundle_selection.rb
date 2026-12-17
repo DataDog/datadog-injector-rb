@@ -242,6 +242,20 @@ module BundleSelectionTest
         assert('application selection did not succeed') { Injector.call(Context.eval) == [true, nil] }
         assert('application selection replaced the generated bundle') { files.call == generated }
       end,
+      'system preparation bootstraps children without vendored settings' => proc do |dir|
+        source = File.expand_path('../../src/injector.rb', File.dirname(__FILE__))
+        ENV['RUBYOPT'] = "-r#{source}"
+        assert('bundle preparation did not succeed') { Injector.call(Context.eval) == [true, nil] }
+        # Setup and `bundle exec` prepend Bundler's setup for children. Unless
+        # their injector loads first, they set up unobserved.
+        Bundler::SharedHelpers.set_bundle_environment
+        assert("child setup precedes its injector: #{ENV['RUBYOPT']}") { ENV['RUBYOPT'].start_with?("-r#{source} ") }
+        assert('child would set up Bundler as RubyGems boots') { !ENV.key?('BUNDLER_SETUP') }
+        vendor = File.join(dir, 'vendor')
+        Bundler.settings.temporary(:path => vendor) do
+          assert('system preparation applied vendored settings') { Bundler.settings[:path] == vendor }
+        end
+      end,
       'default setup' => proc { |dir| Bundler.setup; refuse(dir, 'bundler.active') },
       'grouped setup' => proc { |dir| Bundler.setup(:default); refuse(dir, 'bundler.active') },
       'default setup then reset_paths!' => proc { |dir| Bundler.setup; Bundler.reset_paths!; refuse(dir, 'bundler.active') },
@@ -375,6 +389,7 @@ module BundleSelectionTest
         adapter = TestModules.import('bundler')
         patched = false
         adapter.define_singleton_method(:patch!) { patched = true }
+        adapter.define_singleton_method(:patch_environment!) { patched = true }
         context = Context.eval
         assert('common no-op guard contract changed') { Guard.call(context).nil? }
         before = state(dir)

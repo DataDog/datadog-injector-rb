@@ -84,6 +84,14 @@ class << self
 
     ::Bundler::Settings.prepend mod
 
+    patch_environment!
+  end
+
+  def patch_environment!
+    return if @environment_patched
+    # Direct preparation can hand off without loading Bundler in the parent.
+    return unless Object.const_defined?(:Bundler) && !Object.autoload?(:Bundler) && Bundler.respond_to?(:reset_paths!)
+
     # Both `bundle exec` and Bundler.setup prepare the environment for child
     # processes. Let Bundler save the original values for with_unbundled_env,
     # but don't let RubyGems run setup before the child's injector can patch it.
@@ -102,6 +110,7 @@ class << self
     end
 
     ::Bundler::SharedHelpers.singleton_class.prepend mod
+    @environment_patched = true
   end
 
   private

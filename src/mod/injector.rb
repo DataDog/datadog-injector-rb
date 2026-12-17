@@ -364,6 +364,11 @@ class << self
 
     return [false, nil] unless gemfile
 
+    # Children inherit `-rbundler/setup` in every installation mode. Put their
+    # injector first so that each observes its own setup request; only the
+    # vendored settings below remain specific to that mode.
+    BUNDLER.patch_environment!
+
     # Detect vendored or deployment mode.
     #
     # Vendored mode: BUNDLE_PATH is set (via env, .bundle/config, etc.),

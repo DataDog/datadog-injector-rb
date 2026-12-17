@@ -75,6 +75,10 @@ safe to adopt. A deferred request attempts selection and uses the common live
 defence. Already-restricted processes refuse replacement without undoing their
 existing activation.
 
+Children inherit Bundler's `-rbundler/setup`. After any successful preparation,
+in system and frozen bundles as in vendored or deployment ones, their injector
+loads first, so each child observes and reports its own request.
+
 A child inheriting the generated bundle therefore selects again, with the
 parent's generated Gemfile as its own. That regeneration is idempotent: every
 packaged gem is already declared, so nothing is appended and the result is

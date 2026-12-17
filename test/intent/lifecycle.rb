@@ -100,6 +100,14 @@ module IntentTest
                 %w[library_entrypoint.abort library_entrypoint.error library_entrypoint.complete].include?(points.last['name'])
             end
           end
+          if options[:each_success]
+            assert("a process did not report its own preparation: #{events.inspect}") do
+              groups.each_value.all? do |messages|
+                messages.last['points'].last['name'] == 'library_entrypoint.complete' &&
+                  messages.last['metadata']['result'] == 'success'
+              end
+            end
+          end
           reasons = events.flat_map { |event| event['points'].flat_map { |point| point['tags'].to_a } }
           if expected == :active
             assert("selected dependency not active: #{data.inspect}\n#{events.inspect}") { data['active'] && data['required'] }
@@ -245,6 +253,23 @@ module IntentTest
           settings.merge('INTENT_CHILDREN' => '1', 'INTENT_ROUNDS' => '2'), :app => vendored, :processes => 3)
         check.call("concurrent #{mode} children never observe a partial bundle", inheritance, :active,
           settings.merge('INTENT_CHILDREN' => '8', 'INTENT_ROUNDS' => '3'), :app => vendored, :processes => 25)
+      end
+
+      # System and frozen bundles have no vendored settings to patch, yet their
+      # children inherit `-rbundler/setup` all the same. A child that sets up
+      # before its injector loads still runs the generated bundle, but cannot
+      # observe its request and reports an unrequested exit instead.
+      children = <<~RUBY
+        require 'bundler/setup'
+        child = "require 'intent_extra'; exit($intent_extra ? 0 : 1)"
+        pids = 2.times.map { spawn(RbConfig.ruby, '-e', child) }
+        abort 'child failed to load the injected gem' unless pids.all? { |pid| Process.wait2(pid)[1].success? }
+        require 'intent_extra'
+        #{probe}
+      RUBY
+      { 'system' => {}, 'frozen' => { 'BUNDLE_FROZEN' => 'true' } }.each do |mode, settings|
+        check.call("#{mode} children observe their own setup", children, :active, settings,
+          :processes => 3, :each_success => true)
       end
 
       check.call('an inherited false marker cannot authorise setup replacement', <<~RUBY, 'bundler.active', {}, :manual => true)

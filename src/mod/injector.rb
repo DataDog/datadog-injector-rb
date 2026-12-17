@@ -304,8 +304,10 @@ class << self
       # Select Bundler before replacing discovery paths: its installed version
       # need not be RubyGems' default, nor live in the app or injector bundle.
       BUNDLER.send(:require!)
-      bundler_gem_home = Gem.loaded_specs.fetch('bundler').base_dir
-      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{context[:bundler][:bundle_path]}:#{bundler_gem_home}:#{ENV['GEM_PATH']}" }
+      # Bundler loaded from a copy without an installed spec adds no gem home.
+      bundler_spec = Gem.loaded_specs['bundler']
+      bundler_gem_home = bundler_spec && bundler_spec.base_dir
+      Gem.paths = { 'GEM_PATH' => [package_gem_home, context[:bundler][:bundle_path], bundler_gem_home, ENV['GEM_PATH']].compact.join(':') }
 
       # pinpoint app gemfile and lockfile
       app_gemfile  = context[:bundler][:gemfile]

@@ -31,6 +31,7 @@ class << self
     when 'bundler.unbundled.gemfile'     then 'unsupported_binary'
     when 'bundler.unbundled.env'         then 'unbundled'
     when 'bundler.unrequested'           then 'unsupported_binary'
+    when 'bundler.inline'                then 'unsupported_binary'
     when 'bundler.active'                then 'incompatible_environment'
     when 'bundler.state'                 then 'incompatible_environment'
     when 'bundler.unlocked'              then 'incompatible_component'
@@ -76,6 +77,8 @@ class << self
       "The Ruby process was deliberately started outside the application's bundle"
     when 'bundler.unrequested'
       'The Ruby process did not request Bundler setup or its CLI'
+    when 'bundler.inline'
+      'The Ruby process set up an inline Bundler definition, which is not supported'
     when 'bundler.active'
       'Bundler has already set up or restricted this process'
     when 'bundler.state'

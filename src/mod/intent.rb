@@ -57,6 +57,22 @@ class << self
     @calls << [target, method, trace]
   end
 
+  # Inline `gemfile` sets up the definition built from its block through a
+  # runtime without a root, never calling `Bundler.setup`. Bundler itself has
+  # no other rootless caller, so that setup identifies inline.
+  def watch_inline(runtime)
+    return unless runtime.method_defined?(:setup)
+
+    method = runtime.instance_method(:setup)
+    return if @calls.any? { |previous, entry, trace| previous.equal?(runtime) && entry == method }
+
+    trace = TracePoint.new(:call) do |event|
+      run(:inline) if event.self.instance_variable_get(:@root).nil?
+    end
+    trace.enable(:target => method)
+    @calls << [runtime, method, trace]
+  end
+
   def observe(target = nil)
     return unless @pending
     return if owner?
@@ -72,6 +88,10 @@ class << self
       return unless Module === bundler
 
       watch(bundler, :setup) if !target || bundler.equal?(target)
+      if bundler.const_defined?(:Runtime, false) && !bundler.autoload?(:Runtime)
+        runtime = bundler.const_get(:Runtime, false)
+        watch_inline(runtime) if Class === runtime && (!target || runtime.equal?(target))
+      end
       if bundler.const_defined?(:CLI, false) && !bundler.autoload?(:CLI)
         cli = bundler.const_get(:CLI, false)
         watch(cli, :start) if !target || cli.equal?(target)

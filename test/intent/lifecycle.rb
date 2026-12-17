@@ -67,6 +67,9 @@ module IntentTest
         'INTENT_SOURCE' => SOURCE,
         'INTENT_HOME' => home
       )
+      # Qualify the lifecycle on prerelease images too, as the matrix does,
+      # independently of support policy.
+      env['DD_INTERNAL_RUBY_INJECTOR_FORCE'] = 'ruby.version' if RUBY_PATCHLEVEL == -1
       probe = <<~'RUBY'
         require 'json'
         puts JSON.generate(:active => Gem.loaded_specs.key?('intent_extra'),
@@ -169,6 +172,58 @@ module IntentTest
         pid = fork { require 'bundler'; #{activate} }
         Process.wait(pid)
         exit $?.exitstatus
+      RUBY
+
+      # Inline definitions come from a block, not the working directory's
+      # Gemfile, so a pure inline process is refused without consulting it.
+      inline = "require 'bundler/inline'; gemfile { }"
+      check.call('inline beside an unrelated bundle is refused', "#{inline}; #{probe}", 'bundler.inline')
+      check.call('inline without any Gemfile is refused', "#{inline}; #{probe}", 'bundler.inline', {}, :unbundled => true)
+      check.call('sequential inline definitions conclude once', "#{inline}; #{inline}; #{probe}", 'bundler.inline')
+      check.call('inline fork owns a separate lifecycle', <<~RUBY, 'bundler.inline', {}, :processes => 2)
+        pid = fork { #{inline} }
+        Process.wait(pid)
+        exit $?.exitstatus unless $?.success?
+        #{probe}
+      RUBY
+      check.call('refusal adds no block evaluations or input changes', <<~RUBY, 'bundler.inline')
+        files = %w[Gemfile Gemfile.lock]
+        originals = files.map { |path| File.binread(path) }
+        code = "require 'bundler/inline'; $evaluations = 0; gemfile { $evaluations += 1 }"
+        # Bundler's own plugin pass may already evaluate the block twice.
+        expected = IO.popen({ 'RUBYOPT' => nil }, [RbConfig.ruby, '-e', code + '; print $evaluations'], &:read)
+        eval(code)
+        abort "\#{$evaluations} block evaluations, expected \#{expected}" unless $evaluations.to_s == expected
+        abort 'inline refusal changed the working directory inputs' unless files.map { |path| File.binread(path) } == originals
+        #{probe}
+      RUBY
+      app_datadog = File.join(dir, 'app_datadog')
+      FileUtils.mkdir_p(File.join(app_datadog, 'lib'))
+      File.write(File.join(app_datadog, 'datadog.gemspec'),
+        "Gem::Specification.new { |s| s.name='datadog'; s.version='0.0.1'; s.summary='Application tracer'; s.authors=['Test']; s.files=['lib/datadog.rb'] }\n")
+      File.write(File.join(app_datadog, 'lib/datadog.rb'), '$app_datadog = true')
+      check.call('an inline Datadog declaration is left to the application', <<~RUBY, 'bundler.inline')
+        require 'bundler/inline'
+        gemfile { gem 'datadog', :path => #{app_datadog.inspect} }
+        spec = Gem.loaded_specs['datadog']
+        unless $app_datadog && spec && File.realpath(spec.full_gem_path) == File.realpath(#{app_datadog.inspect})
+          abort "application Datadog was not the one loaded: \#{spec && spec.full_gem_path}"
+        end
+        #{probe}
+      RUBY
+      check.call('inline after an observed setup keeps one conclusion', <<~RUBY, :active)
+        require 'bundler/setup'
+        require 'intent_extra'
+        #{inline}
+        #{probe}
+      RUBY
+      # Bundler itself sets up the working directory's Gemfile when the block
+      # calls `Bundler.setup`. That ordinary request is observed first and keeps
+      # the ordinary route; it is deliberately not reported as inline.
+      check.call('setup inside an inline block keeps the ordinary route', <<~RUBY, :active)
+        require 'bundler/inline'
+        gemfile { Bundler.setup; require 'intent_extra' }
+        #{probe}
       RUBY
 
       # Deferred children must retain both the application and injected gems

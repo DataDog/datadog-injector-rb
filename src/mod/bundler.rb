@@ -449,30 +449,47 @@ class << self
     require 'rubygems'
 
     unless defined?(@bundler_require_path)
-      # RUBYOPT loads the injector before RubyGems' `bundle` wrapper can
-      # activate Bundler. Activate it here so later CLI loads use one root.
-      version = nil
-      if bundler_launcher? && ARGV.first
-        argument = ARGV.first
-        argument = argument.dup.force_encoding('BINARY') if argument.respond_to?(:force_encoding)
-        version = $1 if argument =~ /\A_(.*)_\z/ && Gem::Version.correct?($1)
-      end
-
-      version ? gem('bundler', version) : gem('bundler')
-
-      spec = Gem.loaded_specs['bundler']
       # Bundler can be loaded before the injector: a command-line
-      # `-rbundler/setup` runs before RUBYOPT's `-r`, and Ruby children of a
-      # `Bundler.setup` process require `BUNDLER_SETUP` as RubyGems boots.
-      # Reuse that root. Ignore unrelated helpers such as bootsnap/bundler.rb.
+      # `-rbundler/setup` runs before RUBYOPT's `-r`, loading through RUBYLIB
+      # or a direct executable path registers no gem spec, and Ruby
+      # children of a `Bundler.setup` process require `BUNDLER_SETUP` as
+      # RubyGems boots. Reuse that root before calling `gem('bundler')`, so
+      # RubyGems cannot activate a different version alongside it. Ignore
+      # unrelated helpers such as bootsnap/bundler.rb.
       loaded = $LOADED_FEATURES.find do |path|
         path =~ %r{/bundler\.rb\z} &&
           File.file?(File.join(File.dirname(path), 'bundler', 'version.rb'))
       end
-      @bundler_require_path = if loaded
-        File.dirname(loaded)
+
+      if loaded
+        @bundler_require_path = File.dirname(loaded)
+        # Register the installed spec for that code, if there is one, so that
+        # `Gem.loaded_specs` and later `gem('bundler')` calls agree with it.
+        if !Gem.loaded_specs['bundler'] && defined?(Bundler::VERSION)
+          root = canonical(@bundler_require_path)
+          # Default gems load from the stdlib, or from site_ruby after a
+          # RubyGems update, which can leave an older, specless copy behind.
+          default_dirs = RbConfig::CONFIG.values_at('rubylibdir', 'sitelibdir').compact.map { |dir| canonical(dir) }
+          matching = Gem::Specification.find_all_by_name('bundler', "= #{Bundler::VERSION}").find do |candidate|
+            candidate.full_require_paths.any? { |path| canonical(path) == root } ||
+              (candidate.respond_to?(:default_gem?) && candidate.default_gem? && default_dirs.include?(root))
+          end
+          matching.activate if matching
+        end
       else
-        spec.full_require_paths.find do |path|
+        # RUBYOPT loads the injector before RubyGems' `bundle` wrapper can
+        # activate Bundler. Activate it here so later CLI loads use one root.
+        version = nil
+        if bundler_launcher? && ARGV.first
+          argument = ARGV.first
+          argument = argument.dup.force_encoding('BINARY') if argument.respond_to?(:force_encoding)
+          version = $1 if argument =~ /\A_(.*)_\z/ && Gem::Version.correct?($1)
+        end
+
+        version ? gem('bundler', version) : gem('bundler')
+
+        spec = Gem.loaded_specs['bundler']
+        @bundler_require_path = spec.full_require_paths.find do |path|
           File.file?(File.join(path, 'bundler.rb'))
         end
       end
@@ -492,5 +509,13 @@ class << self
     else
       require feature
     end
+  end
+
+  # `$LOADED_FEATURES` holds resolved paths, while gem specs keep the paths
+  # they were installed under, which may go through symlinks.
+  def canonical(path)
+    File.respond_to?(:realpath) ? File.realpath(path) : File.expand_path(path)
+  rescue SystemCallError
+    File.expand_path(path)
   end
 end

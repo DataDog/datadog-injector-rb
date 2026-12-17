@@ -45,6 +45,8 @@ class << self
     case observation
     when :unrequested
       [{ :name => 'bundler.requested', :reason => 'bundler.unrequested' }]
+    when :inline
+      [{ :name => 'bundler.inline', :reason => 'bundler.inline' }]
     when :unsupported
       [{ :name => 'runtime.observer', :reason => 'runtime.observer' }]
     when :interrupted

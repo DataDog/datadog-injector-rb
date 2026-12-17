@@ -140,7 +140,7 @@ SUITE = [
   },
 
   { bundle: 'locked' } => [
-    [{ fixture: 'vendored', env: 'BUNDLE_DEPLOYMENT=true' }, { fixture: 'deployment', env: 'BUNDLE_PATH=/bundle' }] => {
+    [{ fixture: 'vendored', env: 'BUNDLE_DEPLOYMENT=true', packaged: true }, { fixture: 'deployment', env: 'BUNDLE_PATH=/bundle', packaged: true }] => {
       [
         { engine: 'ruby', version: '2.6' },
         { engine: 'ruby', version: '2.7' },
@@ -163,7 +163,7 @@ SUITE = [
         'reported result type should be success',
       ],
     },
-    [{ fixture: 'deployment' }, { fixture: 'hot', env: 'BUNDLE_DEPLOYMENT=true' }] => {
+    [{ fixture: 'deployment', packaged: true }, { fixture: 'hot', env: 'BUNDLE_DEPLOYMENT=true', packaged: true }] => {
       [
         { engine: 'ruby', version: '2.6' },
         { engine: 'ruby', version: '2.7' },
@@ -186,7 +186,7 @@ SUITE = [
         'reported result type should be success',
       ],
     },
-    [{ fixture: 'frozen' }, { fixture: 'hot', env: 'BUNDLE_FROZEN=true' }] => {
+    [{ fixture: 'frozen', packaged: true }, { fixture: 'hot', env: 'BUNDLE_FROZEN=true', packaged: true }] => {
       [
         { engine: 'ruby', version: '2.6' },
         { engine: 'ruby', version: '2.7' },
@@ -261,15 +261,15 @@ SUITE = [
         'reported result type should be abort',
       ],
       [
-        { engine: 'ruby', version: '2.6' },
-        { engine: 'ruby', version: '2.7' },
-        { engine: 'ruby', version: '3.0' },
-        { engine: 'ruby', version: '3.1' },
-        { engine: 'ruby', version: '3.2' },
-        { engine: 'ruby', version: '3.3' },
-        { engine: 'ruby', version: '3.4' },
-        { engine: 'ruby', version: '3.5', env: 'DD_INTERNAL_RUBY_INJECTOR_FORCE=ruby.version' },
-        { engine: 'ruby', version: '4.0' },
+        { engine: 'ruby', version: '2.6', packaged: true },
+        { engine: 'ruby', version: '2.7', packaged: true },
+        { engine: 'ruby', version: '3.0', packaged: true },
+        { engine: 'ruby', version: '3.1', packaged: true },
+        { engine: 'ruby', version: '3.2', packaged: true },
+        { engine: 'ruby', version: '3.3', packaged: true },
+        { engine: 'ruby', version: '3.4', packaged: true },
+        { engine: 'ruby', version: '3.5', env: 'DD_INTERNAL_RUBY_INJECTOR_FORCE=ruby.version', packaged: true },
+        { engine: 'ruby', version: '4.0', packaged: true },
       ] => [
         'telemetry should include metadata.tracer_version',
         'telemetry should include start',
@@ -334,15 +334,15 @@ SUITE = [
         'reported result type should be abort',
       ],
       [
-        { engine: 'ruby', version: '2.6' },
-        { engine: 'ruby', version: '2.7' },
-        { engine: 'ruby', version: '3.0' },
-        { engine: 'ruby', version: '3.1' },
-        { engine: 'ruby', version: '3.2' },
-        { engine: 'ruby', version: '3.3' },
-        { engine: 'ruby', version: '3.4' },
-        { engine: 'ruby', version: '3.5', env: 'DD_INTERNAL_RUBY_INJECTOR_FORCE=ruby.version' },
-        { engine: 'ruby', version: '4.0' },
+        { engine: 'ruby', version: '2.6', packaged: true },
+        { engine: 'ruby', version: '2.7', packaged: true },
+        { engine: 'ruby', version: '3.0', packaged: true },
+        { engine: 'ruby', version: '3.1', packaged: true },
+        { engine: 'ruby', version: '3.2', packaged: true },
+        { engine: 'ruby', version: '3.3', packaged: true },
+        { engine: 'ruby', version: '3.4', packaged: true },
+        { engine: 'ruby', version: '3.5', env: 'DD_INTERNAL_RUBY_INJECTOR_FORCE=ruby.version', packaged: true },
+        { engine: 'ruby', version: '4.0', packaged: true },
       ] => [
         'telemetry should include metadata.tracer_version',
         'telemetry should include start',
@@ -1397,7 +1397,9 @@ def main(argv, fixtures: nil)
           env['BUNDLE_LOCKFILE_CHECKSUMS'] = group[:checksums].to_s if group.key?(:checksums)
           env = { 'DD_TELEMETRY_FORWARDER_LOG' => "#{tmp}/forwarder.log" }.merge(env)
 
-          # HACK: skip injector.call to make tests faster
+          # Historically a deliberate shortcut: groups needing no package
+          # stopped after guard evaluation. Deferred setup now selects on any
+          # request despite it, so groups expecting completion are `packaged`.
           env['DD_INTERNAL_RUBY_INJECTOR'] = 'false' unless group[:inject]
 
           # HACK: default to 'datadog' package for stored metadata (version) to be picked up
@@ -1437,7 +1439,10 @@ def main(argv, fixtures: nil)
                               network: network,
                               title: 'run fixture stub'
                         else
-                          run env, *%W[ ruby stub.rb ],
+                          # These fixtures must request setup to exercise the
+                          # actual unlocked/unbundled guards, not normal exit.
+                          code = "begin; require 'bundler'; Bundler.setup; rescue StandardError, ScriptError; end; load './stub.rb'"
+                          run env, *%W[ ruby -e #{code} ],
                               engine: group[:engine], version: group[:version],
                               isolated: group[:isolated],
                               network: network,

@@ -56,6 +56,49 @@ ruby your_application.rb
 bundle exec ruby your_application.rb
 ```
 
+## Bundler intent
+
+Plain Ruby does not prepare a bundle, even in an application directory or with
+inherited injector strings. Preparation waits for `Bundler.setup` or
+`Bundler::CLI.start`. Module identity discovers Bundler without loading it;
+targeted method-call traces leave its method tables and alias wrappers intact.
+Unsupported tracing is an aggregated guard, not an application exception.
+
+`bundler/inline` is not supported. Its `gemfile` builds a definition from a
+Ruby block and sets it up through a runtime without a root, never calling
+`Bundler.setup`. When that setup is the first Bundler request observed in the
+process, it concludes `library_entrypoint.abort` with `reason:bundler.inline`
+and result class `unsupported_binary`, as for `bundler.unrequested`, before
+Bundler exports the inline bundle to children. Telemetry consumers previously
+saw these processes as `bundler.unrequested`. This refusal does not probe or
+prepare the working directory's Gemfile, which is unrelated to the inline
+graph. An ordinary request observed earlier keeps the ordinary route and its
+single conclusion. That includes `Bundler.setup` called inside the inline
+block: Bundler then sets up the working directory's Gemfile itself, and the
+injector treats it like any other setup request.
+
+Main owns one start and one conclusion per process for observed requests or
+normal exit. Unrequested forks do not inherit a conclusion; a child requesting
+setup owns its own lifecycle. A fork during another thread's preparation refuses
+partial adoption. `exec`, `exit!`, signals, and abnormal termination can bypass
+normal-exit reporting; no global process hooks are installed.
+
+Inherited false flags and source metadata do not prove that a cached bundle is
+safe to adopt. A deferred request attempts selection and uses the common live
+defence. Already-restricted processes refuse replacement without undoing their
+existing activation.
+
+Children inherit Bundler's `-rbundler/setup`. After any successful preparation,
+in system and frozen bundles as in vendored or deployment ones, their injector
+loads first, so each child observes and reports its own request.
+
+A child inheriting the generated bundle therefore selects again, with the
+parent's generated Gemfile as its own. That regeneration is idempotent: every
+packaged gem is already declared, so nothing is appended and the result is
+byte-identical. Each selection prepares private copies and renames them into
+place only when they change, so processes using the generated files never see
+them partly written by the injector.
+
 ## Bundle selection
 
 Boot context is captured before probing Bundler. It records loaded Bundler
@@ -66,6 +109,10 @@ at entry and pass it to `Context.eval(boot)` without recapturing those facts.
 These facts preserve evidence, not permission to restore: establish eligibility
 before changing parent `ENV`, `Gem.path`, or caches, using isolated probing if
 needed.
+`Context.entry(boot)` gathers only actual boot, injector, Ruby, and runtime
+facts. `Context.eval(boot)` adds the real isolated Bundler probe, process facts,
+and filesystem facts. Eager callers keep the same `Guard.call(context)` API;
+the deferred lifecycle can check entry facts without inventing probe results.
 
 Preparing a new bundle is refused when Bundler has already restricted
 RubyGems. A cleared `@setup` marker does not establish safety: grouped setup

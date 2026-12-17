@@ -22,6 +22,7 @@ reasons = guard.entry(status).map { |item| item[:reason] }
   TestModules.assert_equal(true, reasons.include?(reason))
 end
 TestModules.assert_equal(['bundler.unrequested'], guard.intent(:unrequested).map { |item| item[:reason] })
+TestModules.assert_equal(['bundler.inline'], guard.intent(:inline).map { |item| item[:reason] })
 TestModules.assert_equal(['runtime.observer'], guard.intent(:unsupported).map { |item| item[:reason] })
 TestModules.assert_equal([], guard.intent(:requested))
 puts 'PASS entry context: real facts without Bundler probing or placeholder fields'

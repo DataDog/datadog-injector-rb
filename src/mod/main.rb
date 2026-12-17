@@ -49,7 +49,9 @@ class << self
 
     begin
       guard = import 'guard'
-      if observation == :unrequested || observation == :interrupted
+      # Inline holds its graph in memory: probing would describe whichever
+      # unrelated bundle the working directory happens to select.
+      if observation == :unrequested || observation == :interrupted || observation == :inline
         status = CONTEXT.entry(boot)
         status[:inject][:ruby][:selection_required] = observation == :interrupted
         reasons = guard.entry(status)

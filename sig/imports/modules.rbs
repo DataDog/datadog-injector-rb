@@ -27,7 +27,7 @@ module Imports
     extend Loader
 
     def self.entry: (injection_entry_context) -> Array[{ name: String, reason: String, ?value: untyped }]
-    def self.intent: (:requested | :unrequested | :unsupported | :interrupted) -> Array[{ name: String, reason: String, ?value: untyped }]
+    def self.intent: (:requested | :unrequested | :inline | :unsupported | :interrupted) -> Array[{ name: String, reason: String, ?value: untyped }]
     def self.call: (injection_context) -> Array[{ name: String, reason: String, ?value: untyped }]?
   end
 

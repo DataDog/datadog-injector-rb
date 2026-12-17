@@ -14,15 +14,17 @@ module ErrorTelemetryTest
   end
 
   def Context.eval(boot = nil)
+    raise 'Inline refusal must not probe the bundle' if ErrorTelemetryTest.stage == :inline
     isolate { raise Errno::EACCES, 'private context details' } if ErrorTelemetryTest.stage == :context
     { :inject => { :ruby => { :selection_required => true } } }
   end
 
   def Intent.defer
-    yield :requested, nil
+    yield(ErrorTelemetryTest.stage == :inline ? :inline : :requested, nil)
   end
 
   def Guard.call(context)
+    raise 'Inline refusal must not check the bundle' if ErrorTelemetryTest.stage == :inline
     raise NoMethodError, 'unexpected guard failure' if ErrorTelemetryTest.stage == :guard
     return [{ :reason => 'bundler.unbundled' }] if ErrorTelemetryTest.stage == :abort
     nil
@@ -40,6 +42,7 @@ module ErrorTelemetryTest
 
   def self.run
     previous = ENV.delete('DD_INTERNAL_RUBY_INJECTOR')
+    previous_force = ENV['DD_INTERNAL_RUBY_INJECTOR_FORCE']
     [
       [:context, 'exc.fatal', 'internal_error', 'Errno::EACCES'],
       [:guard, 'exc.fatal', 'internal_error', 'NoMethodError'],
@@ -70,9 +73,23 @@ module ErrorTelemetryTest
         end
       end
     end
+
+    # Only entry facts are checked; forcing them leaves inline as the reason.
+    ENV['DD_INTERNAL_RUBY_INJECTOR_FORCE'] = 'ruby.version,ruby.engine,runtime.fork'
+    evaluate(:inline)
+    TestModules.assert_equal(2, events.length)
+    TestModules.assert_equal([{
+      :name => 'library_entrypoint.abort', :tags => ['reason:bundler.inline'],
+    }], events.last[0])
+    TestModules.assert_equal({
+      :result => 'abort',
+      :result_class => 'unsupported_binary',
+      :result_reason => 'The Ruby process set up an inline Bundler definition, which is not supported',
+    }, events.last[1][:result])
     puts 'Error telemetry: one conclusion, existing reasons, metadata, and exception types passed'
   ensure
     ENV['DD_INTERNAL_RUBY_INJECTOR'] = previous if previous
+    ENV['DD_INTERNAL_RUBY_INJECTOR_FORCE'] = previous_force
   end
 
   def self.evaluate(stage)

@@ -64,6 +64,19 @@ inherited injector strings. Preparation waits for `Bundler.setup` or
 targeted method-call traces leave its method tables and alias wrappers intact.
 Unsupported tracing is an aggregated guard, not an application exception.
 
+`bundler/inline` is not supported. Its `gemfile` builds a definition from a
+Ruby block and sets it up through a runtime without a root, never calling
+`Bundler.setup`. When that setup is the first Bundler request observed in the
+process, it concludes `library_entrypoint.abort` with `reason:bundler.inline`
+and result class `unsupported_binary`, as for `bundler.unrequested`, before
+Bundler exports the inline bundle to children. Telemetry consumers previously
+saw these processes as `bundler.unrequested`. This refusal does not probe or
+prepare the working directory's Gemfile, which is unrelated to the inline
+graph. An ordinary request observed earlier keeps the ordinary route and its
+single conclusion. That includes `Bundler.setup` called inside the inline
+block: Bundler then sets up the working directory's Gemfile itself, and the
+injector treats it like any other setup request.
+
 Main owns one start and one conclusion per process for observed requests or
 normal exit. Unrequested forks do not inherit a conclusion; a child requesting
 setup owns its own lifecycle. A fork during another thread's preparation refuses

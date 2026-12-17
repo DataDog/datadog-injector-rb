@@ -68,7 +68,7 @@ unless context_status.nil?
 
     injector = import 'injector'
 
-    if ENV['DD_INTERNAL_RUBY_INJECTOR'] == 'false'
+    if !context_status[:inject][:ruby][:selection_required]
       if ENV['DD_INTERNAL_RUBY_INJECTOR_PATCH']
         log.info { 'inject:patch' }
 

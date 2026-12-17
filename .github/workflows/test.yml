@@ -144,11 +144,41 @@ jobs:
           DOCKER_BUILDKIT: 1
           DD_INTERNAL_RUBY_INJECTOR_LOG_LEVEL: DEBUG
 
+  components:
+    name: Test components (RubyGems ${{ matrix.rubygems }}, Bundler ${{ matrix.bundler }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rubygems: "4.0.19"
+            bundler: "4.1.1"
+          - rubygems: "4.1.1"
+            bundler: "4.0.19"
+          - rubygems: "4.1.1"
+            bundler: "4.1.1"
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@0481980f17b760ef6bca5e8c55809102a0af1e5a # v1.263.0
+        with:
+          ruby-version: "3.4"
+          bundler-cache: false
+      - name: Run released component tests
+        run: |
+          ruby test/unit/component_versions.rb
+          ruby test/unit/binary_resolutions.rb
+          ruby test/bin/components.rb "${{ matrix.rubygems }}" "${{ matrix.bundler }}" --smoke
+        env:
+          DD_INTERNAL_RUBY_INJECTOR_LOG_LEVEL: DEBUG
+
   complete:
     name: Test (complete)
     runs-on: ubuntu-24.04
     needs:
       - test
       - typecheck
+      - components
     steps:
       - run: echo 'DONE!'

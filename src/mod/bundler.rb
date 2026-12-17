@@ -84,19 +84,24 @@ class << self
 
     ::Bundler::Settings.prepend mod
 
-    require! 'bundler/cli'
-    require! 'bundler/cli/exec'
-
+    # Both `bundle exec` and Bundler.setup prepare the environment for child
+    # processes. Let Bundler save the original values for with_unbundled_env,
+    # but don't let RubyGems run setup before the child's injector can patch it.
     mod = Module.new do
-      def kernel_exec(*args)
-        ENV['RUBYOPT'] = ENV['RUBYOPT'].gsub(%r{^(.*)(?:\s+|^)(-r\s*\S+/(?:injector|host_inject|auto_inject)\.rb)(.*)$}, '\2 \1 \3')
-        ENV.delete('BUNDLER_SETUP')
-
-        super
+      def set_bundle_environment
+        super.tap do
+          injector = %r{(?:\A|\s+)(-r\s*\S+/(?:injector|host_inject|auto_inject)(?:\.rb)?)(?=\s|\z)}.match(ENV['RUBYOPT'])
+          if injector
+            ENV.delete('BUNDLER_SETUP')
+            unless injector.pre_match.empty?
+              ENV['RUBYOPT'] = "#{injector[1]} #{injector.pre_match}#{injector.post_match}"
+            end
+          end
+        end
       end
     end
 
-    ::Bundler::CLI::Exec.prepend mod
+    ::Bundler::SharedHelpers.singleton_class.prepend mod
   end
 
   private
@@ -141,8 +146,29 @@ class << self
       version ? gem('bundler', version) : gem('bundler')
 
       spec = Gem.loaded_specs['bundler']
-      @bundler_require_path = spec.full_require_paths.find do |path|
-        File.file?(File.join(path, 'bundler.rb'))
+      # Bundler can be loaded before the injector: a command-line
+      # `-rbundler/setup` runs before RUBYOPT's `-r`, and Ruby children of a
+      # `Bundler.setup` process require `BUNDLER_SETUP` as RubyGems boots.
+      # Reuse that root. Ignore unrelated helpers such as bootsnap/bundler.rb.
+      loaded = $LOADED_FEATURES.find do |path|
+        path =~ %r{/bundler\.rb\z} &&
+          File.file?(File.join(File.dirname(path), 'bundler', 'version.rb'))
+      end
+      @bundler_require_path = if loaded
+        File.dirname(loaded)
+      else
+        spec.full_require_paths.find do |path|
+          File.file?(File.join(path, 'bundler.rb'))
+        end
+      end
+
+      # Default-gem activation does not add full_require_paths to $LOAD_PATH.
+      # Keep application requires on the same root as our absolute requires,
+      # including when a full copy coexists with Bundler in site_ruby.
+      # Bundler's own executable prepends its gem root, so preferring the
+      # site_ruby copy instead would only move the conflict to CLI startup.
+      if @bundler_require_path && !$LOAD_PATH.include?(@bundler_require_path)
+        $LOAD_PATH.unshift(@bundler_require_path)
       end
     end
 

@@ -41,7 +41,14 @@ module Patch
       # TODO: also it does not uses gempfile_path: report upstream?
       # Bundler.definition.ensure_equivalent_gemfile_and_lockfile(true)
 
-      Bundler.settings.temporary(:deployment => false, :frozen => false) do
+      # Deployment supplies an implicit vendor/bundle path. Preserve Bundler's
+      # selected path root, without its Ruby scope, before relaxing deployment.
+      path = Bundler.settings.path
+      # Older Bundler validates temporary relative paths against Dir.pwd.
+      # Configured bundle roots are relative to the Gemfile, not the caller.
+      root = path.explicit_path && File.expand_path(path.explicit_path, Bundler.root)
+      Bundler.settings.temporary(:deployment => false, :frozen => false,
+                                 :path => root, 'path.system' => path.system_path) do
         builder = Bundler::Dsl.new
 
         # Gemfile original contents: read, parse, evaluate
@@ -147,8 +154,12 @@ module Patch
         end
 
         # Append injected gem lines to Gemfile on disk
+        #
+        # Like Bundler's own injector, only when there is something to inject:
+        # reselecting with a generated Gemfile finds every gem already there,
+        # and an empty append still adds a blank separator each time.
         begin
-          append_to(gemfile_path, build_gem_lines(@options[:conservative_versioning]))
+          append_to(gemfile_path, build_gem_lines(@options[:conservative_versioning])) if @deps.any?
         rescue StandardError => e
           raise GemfileWriteError.new("Failed to append to gemfile", e)
         end
@@ -252,9 +263,11 @@ class << self
 
     # TODO: capture stdout+stderr
     gemfile, err, msg, cause, error_type = CONTEXT.isolate do
-      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{context[:bundler][:bundle_path]}:#{ENV['GEM_PATH']}" }
-
+      # Select Bundler before replacing discovery paths: its installed version
+      # need not be RubyGems' default, nor live in the app or injector bundle.
       BUNDLER.send(:require!)
+      bundler_gem_home = Gem.loaded_specs.fetch('bundler').base_dir
+      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{context[:bundler][:bundle_path]}:#{bundler_gem_home}:#{ENV['GEM_PATH']}" }
 
       # pinpoint app gemfile and lockfile
       app_gemfile  = context[:bundler][:gemfile]
@@ -272,8 +285,13 @@ class << self
       package_locked = Bundler::LockfileParser.new(Bundler.read_file(package_lockfile))
 
       begin
-        File.write(datadog_gemfile, File.read(app_gemfile))
-        File.write(datadog_lockfile, File.read(app_lockfile))
+        # A process selecting with the generated Gemfile itself would truncate
+        # it while other processes read it. Injection leaves it untouched when
+        # nothing is missing.
+        unless app_gemfile.to_s == datadog_gemfile
+          File.write(datadog_gemfile, File.read(app_gemfile))
+          File.write(datadog_lockfile, File.read(app_lockfile))
+        end
       rescue StandardError => e
         # Return through the isolation envelope, rather than unwinding the child process.
         next failure('fs.write', e)
@@ -356,6 +374,9 @@ class << self
     #    that child processes (e.g. via `bundle exec`) can re-apply the
     #    patch. See main.rb's re-entry path.
     if mode == :deployment || mode == :vendored
+      # Keep the same Bundler discoverable to RubyGems' executable wrapper.
+      BUNDLER.send(:require!)
+      bundler_gem_home = Gem.loaded_specs.fetch('bundler').base_dir
       app_bundle_path = context[:bundler][:bundle_path]
 
       ENV['DD_INTERNAL_RUBY_INJECTOR_PATCH'] = "mode=#{mode},path=#{package_gem_home}:#{app_bundle_path}"
@@ -366,7 +387,7 @@ class << self
       # PathSupport#split_gem_path splits GEM_PATH, appends GEM_HOME, and
       # deduplicates. Note: Gem.paths= does NOT modify ENV — it only sets
       # the in-memory @paths and updates Gem::Specification.dirs.
-      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{app_bundle_path}" }
+      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{app_bundle_path}:#{bundler_gem_home}" }
 
       # Persist the fully resolved Gem.path to ENV for child processes.
       # Gem.path may include additional entries beyond what we explicitly set
@@ -374,11 +395,10 @@ class << self
       # back rather than recomputing it.
       ENV['GEM_PATH'] = Gem.path.join(File::PATH_SEPARATOR)
 
-      # Set GEM_HOME in ENV for child processes. This does not reset @paths
-      # or Gem.dir in the current process, but child processes (and any
-      # future Gem.paths reset) will resolve GEM_HOME to the app's bundle
-      # path, where app gems are installed.
+      # Export the home for child VMs and refresh this VM before the Bundler
+      # patch derives its bundle path from Gem.dir.
       ENV['GEM_HOME'] = app_bundle_path
+      Gem.paths = { 'GEM_HOME' => ENV['GEM_HOME'], 'GEM_PATH' => ENV['GEM_PATH'] }
 
       BUNDLER.patch!
     else
@@ -387,7 +407,7 @@ class << self
       # GEM_PATH. No GEM_HOME override is needed (system default is fine),
       # and no Bundler settings patch is needed since there are no
       # deployment/path restrictions to neutralize.
-      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{ENV['GEM_PATH']}" }
+      Gem.paths = { 'GEM_PATH' => "#{package_gem_home}:#{Gem.path.join(File::PATH_SEPARATOR)}" }
       ENV['GEM_PATH'] = Gem.path.join(File::PATH_SEPARATOR)
     end
 

@@ -103,10 +103,15 @@ Steep's missing-definition check otherwise expects explicit `def` nodes.
 They do not suppress checking ordinary method bodies. Runtime tests still
 verify those generated readers.
 
+The isolated-error helpers share the snapshot contract. `diagnostic` preserves
+its block's type or returns nil, and `name_of` accepts a `Module`. Unbound core
+method calls still have dynamic return types in the library signatures.
+
 The `boundaries.rbs` files intentionally leave the following dynamic parts
 unchecked:
 
-- Bundler dependency/specification/checksum objects and version-specific APIs.
+- Bundler dependency/resolution/checksum objects and version-specific APIs,
+  except the selected settings path and temporary overrides described below.
 - The nested environment/context hash and the generic Marshal result protocol.
 - The runtime loader and the implementations of the log, process, Bundler,
   Ruby, and runtime helper modules. Their imported APIs are declared once,
@@ -136,6 +141,32 @@ That is not a completeness proof for the top-level anonymous scopes modelled
 only by `@type self`; their declared methods can be used by callers even if
 an implementation is absent.
 
+## Bundler path contracts
+
+The injector target declares the subset of Bundler settings it uses:
+
+- `Bundler.settings` returns `Bundler::Settings`.
+- `Settings#path` returns `Settings::Path`, with optional string
+  `explicit_path` and optional boolean `system_path` readers.
+- `Bundler::path_overrides` records the exact temporary override keys:
+  boolean `deployment`/`frozen`, optional string `path`, and optional boolean
+  `"path.system"`.
+- `Settings#temporary` takes that record and preserves its block's return
+  type. The injector implementation passes the selected root through this
+  boundary before relaxing deployment.
+
+`Bundler.root` returns `Pathname`. The additive RubyGems signature declares
+the public `Gem::BasicSpecification#base_dir` method as returning `String`;
+the injector reads it from the selected entry in `Gem.loaded_specs`.
+
+These declarations check the injector's calls, not Bundler's implementations.
+`src/mod/bundler.rb` has no Steep target: its settings patches, child-environment
+hook, launcher detection, selected-root loader, and specification registration
+remain runtime-tested provider behaviour. The private `require!` call through
+`send` is also dynamic, not a statically verified provider call. The full
+Bundler status record and injection context remain unchecked; these narrow
+settings contracts do not make their other fields precise.
+
 ## Negative controls
 
 `check.rb --regression` first checks the real checkout. It then copies the
@@ -144,7 +175,7 @@ and introduces one defect at a time:
 
 1. Restore #70's nil-cause dereference; require `Ruby::NoMethod`.
 2. Remove fields from the failure tuple; require `Ruby::MethodBodyTypeMismatch`.
-3. Put an integer in a snapshot message; require `Ruby::ArgumentTypeMismatch`.
+3. Put an integer in a snapshot message; require `Ruby::MethodBodyTypeMismatch`.
 4. Remove the optional-cause guard; require the expected argument and
    missing-method diagnostics.
 5. Dereference the optional wrapper result; require `Ruby::NoMethod`.
@@ -165,7 +196,11 @@ and introduces one defect at a time:
    require `Ruby::MethodParameterMismatch`.
 15. Call the report API on a direct context import; require `Ruby::NoMethod`.
 16. Return an invalid result kind from abort reporting; require
-    `Ruby::MethodBodyTypeMismatch`.
+     `Ruby::MethodBodyTypeMismatch`.
+17. Pass an optional bundle root to `File.expand_path` without its guard;
+    require `Ruby::ArgumentTypeMismatch`.
+18. Pass an integer as the temporary bundle path; require
+    `Ruby::ArgumentTypeMismatch`.
 
 For ordinary source defects, the runner requires exactly the expected source
 diagnostics and failure exit status. A control may expect several diagnostics;

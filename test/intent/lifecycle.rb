@@ -67,6 +67,9 @@ module IntentTest
         'INTENT_SOURCE' => SOURCE,
         'INTENT_HOME' => home
       )
+      # Qualify the lifecycle on prerelease images too, as the matrix does,
+      # independently of support policy.
+      env['DD_INTERNAL_RUBY_INJECTOR_FORCE'] = 'ruby.version' if RUBY_PATCHLEVEL == -1
       probe = <<~'RUBY'
         require 'json'
         puts JSON.generate(:active => Gem.loaded_specs.key?('intent_extra'),

@@ -124,7 +124,8 @@ module InjectionFailuresTest
         [:lock, 'bundler.inject.lockfile.write', 'Errno::ENOSPC'],
       ].each do |failure, reason, type|
         Bundler.failure = failure
-        TestModules.assert_equal([nil, reason, type], Injector.call(context))
+        detail = type == 'Gem::MissingSpecError' ? 'gem.spec_missing' : nil
+        TestModules.assert_equal([nil, reason, type, detail], Injector.call(context))
       end
 
       # Isolation still transports control exceptions, but the resolver must
@@ -140,7 +141,7 @@ module InjectionFailuresTest
       end
 
       context[:fs][:target] = File.join(path, 'missing-directory')
-      TestModules.assert_equal([nil, 'fs.write', 'Errno::ENOENT'], Injector.call(context))
+      TestModules.assert_equal([nil, 'fs.write', 'Errno::ENOENT', nil], Injector.call(context))
 
       # A writable application directory does not make an existing output writable.
       context[:fs][:target] = path
@@ -155,7 +156,7 @@ module InjectionFailuresTest
       descriptors = Dir['/proc/self/fd/*'].length if File.directory?('/proc/self/fd')
 
       3.times do
-        TestModules.assert_equal([nil, 'fs.write', 'Errno::EISDIR'], Injector.call(context))
+        TestModules.assert_equal([nil, 'fs.write', 'Errno::EISDIR', nil], Injector.call(context))
         # A failed injection leaves the marker for children as it was.
         TestModules.assert_equal(previous, ENV['DD_INTERNAL_RUBY_INJECTOR'])
         TestModules.assert_equal(false, File.exist?(marker))

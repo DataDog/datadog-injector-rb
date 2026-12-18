@@ -11,7 +11,7 @@ type exception_data = {
 }
 
 type error_details = [String, String, String?]
-type isolated_failure = [nil, String, String, String?, String]
+type isolated_failure = [nil, String, String, String?, String, String?]
 
 type result_report = {
   result: "abort" | "error" | "success",

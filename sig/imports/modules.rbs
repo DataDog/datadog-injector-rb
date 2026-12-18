@@ -32,6 +32,7 @@ module Imports
     extend Loader
 
     def self.error_type: (Exception?) -> String
+    def self.error_detail: (Exception?) -> String?
     def self.class_of: (String?) -> String?
     def self.text_for: (String?, ?untyped) -> String?
     def self.aborted: (Array[{ name: String, reason: String, ?value: untyped }]) -> result_report

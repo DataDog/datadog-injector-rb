@@ -26,6 +26,7 @@ module ErrorTelemetryTest
   def Injector.call(context)
     raise Errno::ENOENT, 'private injection details' if ErrorTelemetryTest.stage == :injector
     return [true, nil] if ErrorTelemetryTest.stage == :complete
+    return [nil, 'bundler.inject.resolve', 'Gem::MissingSpecError', 'gem.spec_missing'] if ErrorTelemetryTest.stage == :detailed
     [nil, 'bundler.inject.resolve', 'Bundler::GemNotFound']
   end
 
@@ -55,6 +56,13 @@ module ErrorTelemetryTest
       TestModules.assert_equal(expected_reason, result[:result_reason])
     end
 
+    evaluate(:detailed)
+    TestModules.assert_equal(2, events.length)
+    TestModules.assert_equal([{
+      :name => 'library_entrypoint.error',
+      :tags => ['reason:bundler.inject.resolve', 'error_type:Gem::MissingSpecError', 'error_detail:gem.spec_missing'],
+    }], events.last[0])
+
     [:abort, :complete].each do |stage|
       evaluate(stage)
       TestModules.assert_equal(2, events.length)
@@ -62,6 +70,7 @@ module ErrorTelemetryTest
       events.each do |points, _|
         points.each do |point|
           TestModules.assert_equal([], (point[:tags] || []).grep(/^error_type:/))
+          TestModules.assert_equal([], (point[:tags] || []).grep(/^error_detail:/))
         end
       end
     end

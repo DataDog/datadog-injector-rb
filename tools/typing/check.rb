@@ -30,7 +30,7 @@ module TypeCheck
     ),
     Mutation.new(
       'missing failure tuple fields', 'src/mod/injector.rb',
-      '[nil, error.code, error.message, error.cause, type]',
+      '[nil, error.code, error.message, error.cause, type, detail]',
       '[nil, error.code, error.message]',
       'Ruby::MethodBodyTypeMismatch'
     ),

@@ -17,6 +17,27 @@ class << self
     String.new(name)
   end
 
+  # RubyGems supplies candidates and requirements independently of its message.
+  # A matching version can still be unusable because of its platform or an
+  # incomplete installation. Never turn private gem names or paths into tags.
+  def error_detail(exception)
+    if defined?(Gem::MissingSpecVersionError) && exception.is_a?(Gem::MissingSpecVersionError)
+      matching = exception.specs.select { |spec| exception.requirement.satisfied_by?(spec.version) }
+      return 'gem.version_unavailable' if matching.empty?
+      return 'gem.platform_mismatch' unless matching.any? { |spec| Gem::Platform.match_spec?(spec) }
+      'gem.spec_unusable'
+    elsif defined?(Gem::MissingSpecError) && exception.is_a?(Gem::MissingSpecError)
+      'gem.spec_missing'
+    elsif defined?(Gem::ConflictError) && exception.is_a?(Gem::ConflictError)
+      'gem.activation_conflict'
+    elsif defined?(Gem::LoadError) && exception.is_a?(Gem::LoadError)
+      'gem.load'
+    end
+  rescue StandardError, ::LoadError
+    # Diagnostic access must not replace the failure being reported.
+    nil
+  end
+
   def class_of(reason)
     case reason
 

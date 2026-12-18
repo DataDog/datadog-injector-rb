@@ -270,7 +270,7 @@ class << self
     package_lockfile = context[:inject][:ruby][:package][:lockfile]
 
     # TODO: capture stdout+stderr
-    gemfile, err, msg, cause, error_type = CONTEXT.isolate do
+    gemfile, err, msg, cause, error_type, error_detail = CONTEXT.isolate do
       # Select Bundler before replacing discovery paths: its installed version
       # need not be RubyGems' default, nor live in the app or injector bundle.
       BUNDLER.send(:require!)
@@ -339,7 +339,7 @@ class << self
 
     if err
       LOG.debug { "injector:error code:#{err} msg:#{msg.inspect} cause:#{cause.inspect}"}
-      return [nil, err, error_type]
+      return [nil, err, error_type, error_detail]
     end
 
     return [false, nil] unless gemfile
@@ -441,7 +441,8 @@ class << self
   def failure(reason, exception)
     error = Err.new(reason, exception)
     type = REPORT.error_type(original_exception(exception))
-    [nil, error.code, error.message, error.cause, type]
+    detail = REPORT.error_detail(original_exception(exception))
+    [nil, error.code, error.message, error.cause, type, detail]
   end
   private :failure
 

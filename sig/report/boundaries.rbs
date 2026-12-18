@@ -1,1 +1,19 @@
 CONTEXT: singleton(Imports::Context)
+
+interface _GemErrorCandidate
+  def version: () -> Gem::Version
+  def name: () -> String
+  def platform: () -> (String | Gem::Platform)
+end
+
+class Gem::MissingSpecVersionError < Gem::MissingSpecError
+  attr_reader specs: Array[_GemErrorCandidate]
+  attr_reader requirement: Gem::Requirement
+end
+
+class Gem::ConflictError < Gem::LoadError
+end
+
+class Gem::Platform
+  def self.match_spec?: (_GemErrorCandidate) -> bool
+end

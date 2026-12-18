@@ -90,7 +90,7 @@ class << self
     mod = Module.new do
       def set_bundle_environment
         super.tap do
-          injector = %r{(?:\A|\s+)(-r\s*\S+/(?:injector|host_inject|auto_inject)(?:\.rb)?)(?=\s|\z)}.match(ENV['RUBYOPT'])
+          injector = %r{(?:\A|\s+)(-r\s*\S*/(?:injector|host_inject|auto_inject)(?:\.rb)?)(?=\s|\z)}.match(ENV['RUBYOPT'])
           if injector
             ENV.delete('BUNDLER_SETUP')
             unless injector.pre_match.empty?

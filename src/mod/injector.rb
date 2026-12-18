@@ -78,7 +78,7 @@ module Patch
                         end
                       end
           app_spec_names = app_specs.map { |spec| spec.name }
-        rescue StandardError => e
+        rescue StandardError, ::LoadError => e
           raise ResolutionError.new("Failed to resolve original gemfile", e)
         end
 
@@ -149,7 +149,7 @@ module Patch
               @definition.resolve_remotely!
             end
           end
-        rescue StandardError => e
+        rescue StandardError, ::LoadError => e
           raise ResolutionError.new("Failed to resolve injected gemfile", e)
         end
 

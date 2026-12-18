@@ -51,6 +51,8 @@ module Bundler
   class Definition
     def specs
       raise SolveFailure, 'original conflict' if Bundler.failure == :original
+      raise LoadError, 'original dependency cannot load' if Bundler.failure == :original_load
+      raise Gem::MissingSpecError.new('original_missing', '>= 0') if Bundler.failure == :original_missing
       []
     end
 
@@ -59,6 +61,10 @@ module Bundler
     def resolve
       raise GemNotFound, 'injected dependency unavailable' if Bundler.failure == :injected
       raise NoMethodError, 'unexpected resolver error' if Bundler.failure == :unexpected
+      raise LoadError, 'injected dependency cannot load' if Bundler.failure == :injected_load
+      raise Gem::MissingSpecError.new('injected_missing', '>= 0') if Bundler.failure == :injected_missing
+      raise Interrupt, 'interrupted resolution' if Bundler.failure == :interrupt
+      raise SystemExit, 'exiting resolution' if Bundler.failure == :exit
       []
     end
 
@@ -109,12 +115,28 @@ module InjectionFailuresTest
         [:original, 'bundler.inject.resolve', 'Bundler::SolveFailure'],
         [:injected, 'bundler.inject.resolve', 'Bundler::GemNotFound'],
         [:unexpected, 'bundler.inject.resolve', 'NoMethodError'],
+        [:original_load, 'bundler.inject.resolve', 'LoadError'],
+        [:original_missing, 'bundler.inject.resolve', 'Gem::MissingSpecError'],
+        [:injected_load, 'bundler.inject.resolve', 'LoadError'],
+        [:injected_missing, 'bundler.inject.resolve', 'Gem::MissingSpecError'],
         [:eval, 'bundler.inject.gemfile.eval', 'Errno::EACCES'],
         [:append, 'bundler.inject.gemfile.write', 'Errno::EROFS'],
         [:lock, 'bundler.inject.lockfile.write', 'Errno::ENOSPC'],
       ].each do |failure, reason, type|
         Bundler.failure = failure
         TestModules.assert_equal([nil, reason, type], Injector.call(context))
+      end
+
+      # Isolation still transports control exceptions, but the resolver must
+      # not relabel them as ordinary dependency failures.
+      [:interrupt, :exit].each do |failure|
+        Bundler.failure = failure
+        begin
+          Injector.call(context)
+          raise 'control exception was swallowed'
+        rescue Injector::CONTEXT::IsolatedError => error
+          TestModules.assert_equal(failure == :interrupt ? 'Interrupt' : 'SystemExit', error.original_class)
+        end
       end
 
       context[:fs][:target] = File.join(path, 'missing-directory')

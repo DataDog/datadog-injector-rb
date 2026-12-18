@@ -13,7 +13,7 @@ module ErrorTypesTest
 
   def self.check_failure(exception, type)
     result = Injector.send(:failure, 'bundler.inject', exception)
-    TestModules.assert_equal(type, result.last)
+    TestModules.assert_equal(type, result[4])
     # The type is a primitive value that can cross the same pipe as the reason.
     TestModules.assert_equal(result, Marshal.load(Marshal.dump(result)))
   end

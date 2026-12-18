@@ -83,7 +83,7 @@ unless context_status.nil?
         { :name => 'library_entrypoint.complete', :tags => ["reason:internal.skip"] },
       ], { :result => report.cached })
     else
-      injected, err, error_type = begin
+      injected, err, error_type, error_detail = begin
                                    # TODO: pass args, e.g context, location, etc...
                                    injector.call(context_status)
                                  rescue StandardError => e
@@ -102,8 +102,10 @@ unless context_status.nil?
       when String
         log.info { "inject:error err:#{err.inspect}" }
 
+        tags = ["reason:#{err}", "error_type:#{error_type || 'unknown'}"]
+        tags << "error_detail:#{error_detail}" if error_detail
         telemetry.emit([
-          { :name => 'library_entrypoint.error', :tags => ["reason:#{err}", "error_type:#{error_type || 'unknown'}"] },
+          { :name => 'library_entrypoint.error', :tags => tags },
         ], { :result => report.errored(err) })
       else
         log.info { 'inject:complete' }

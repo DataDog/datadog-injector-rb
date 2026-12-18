@@ -260,6 +260,33 @@ For example, `reason:exc.fatal` can now be accompanied by
 Messages and backtraces are not included in tags. Start, abort, and completion
 points do not carry `error_type`.
 
+### RubyGems failure details
+
+Stage-handled RubyGems failures can also carry an `error_detail` tag, without
+changing `reason`, `error_type`, or result metadata:
+
+- `gem.spec_missing`: RubyGems reported no discoverable spec for the gem.
+- `gem.version_unavailable`: none of RubyGems' candidate specs satisfies the
+  requested version.
+- `gem.platform_mismatch`: candidates satisfy the version requirement, but
+  none matches the running platform according to RubyGems.
+- `gem.spec_unusable`: a candidate satisfies the version and platform checks,
+  but RubyGems still rejected activation, for example an ignored spec.
+- `gem.activation_conflict`: RubyGems reported conflicting activation.
+- `gem.load`: another RubyGems loading failure.
+
+The classification uses the exception's structured requirement and candidate
+specs, not message parsing or a new search for installed gems. Gem names, version
+requirements, and paths are never included in tags. If diagnostic access fails,
+the tag is omitted. Unexpected exceptions already boxed by isolation retain
+their `error_type` but do not carry this additional detail.
+
+These details describe the candidates RubyGems supplied, not every installed
+gem. RubyGems can filter incompatible platforms before constructing the
+exception, so `gem.spec_missing` or `gem.version_unavailable` does not rule out
+a platform mismatch. `gem.platform_mismatch` is only available when the
+exception retains those candidates.
+
 ## License
 
 Copyright (c) Datadog, Inc. See `LICENSE` file.
